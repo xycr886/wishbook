@@ -3,6 +3,9 @@
 
     <!-- 只用于 ChatGPT 登录和 AI 安排；其余功能完全离线 -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- 登录那几分钟挂前台通知，防止系统冻结后台进程导致浏览器回调一直转圈 -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <application
         android:allowBackup="true"
         android:dataExtractionRules="@xml/data_extraction_rules"
@@ -21,5 +24,9 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <service
+            android:name=".ai.LoginKeepAlive"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
     </application>
 </manifest>

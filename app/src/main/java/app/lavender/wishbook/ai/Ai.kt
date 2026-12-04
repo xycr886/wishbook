@@ -44,7 +44,7 @@ data class AiState(
 )
 
 /** AI 功能的状态中心：登录、模型列表、规划请求。 */
-class Ai private constructor(context: Context) {
+class Ai private constructor(private val context: Context) {
     private val sp = context.getSharedPreferences("ai", Context.MODE_PRIVATE)
     private val auth = Auth(sp)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -81,6 +81,7 @@ class Ai private constructor(context: Context) {
         if (_state.value.busy != null) return
         val attempt = ++loginAttempt
         _state.update { it.copy(busy = Busy.LOGIN, loginStatus = "正在打开浏览器…") }
+        LoginKeepAlive.start(context)
         job = scope.launch {
             try {
                 val t = auth.login(openBrowser = { openBrowser(it) }) { stage ->
@@ -97,6 +98,7 @@ class Ai private constructor(context: Context) {
                     fail(e)
                 }
             } finally {
+                LoginKeepAlive.stop(context)
                 if (attempt == loginAttempt) _state.update { it.copy(busy = null) }
             }
         }
@@ -106,6 +108,7 @@ class Ai private constructor(context: Context) {
         loginAttempt++
         auth.abortLogin()
         job?.cancel()
+        LoginKeepAlive.stop(context)
         _state.update { it.copy(busy = null, loginStatus = null) }
     }
 

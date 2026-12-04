@@ -4,6 +4,7 @@ import android.content.Intent
 import android.net.Uri
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -45,14 +46,20 @@ fun AiSettingsSection(ai: Ai, s: AiState) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
                     Spacer(Modifier.width(12.dp))
-                    Text("正在浏览器里登录…", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+                    SelectionContainer(modifier = Modifier.weight(1f)) {
+                        Text(s.loginStatus ?: "正在浏览器里登录…", style = MaterialTheme.typography.bodyMedium)
+                    }
                     TextButton(onClick = { ai.cancel() }) { Text("取消") }
                 }
             } else {
+                s.loginStatus?.let { status ->
+                    SelectionContainer { Text(status, color = cs.error) }
+                    Spacer(Modifier.height(8.dp))
+                }
                 Button(
                     onClick = {
                         ai.login { url ->
-                            runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
+                            ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
                         }
                     },
                     modifier = Modifier.fillMaxWidth().height(48.dp),
@@ -61,6 +68,15 @@ fun AiSettingsSection(ai: Ai, s: AiState) {
             }
         } else {
             SettingLine("账号", s.email ?: "已登录")
+            Row(Modifier.fillMaxWidth().padding(bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    s.check ?: "已登录，还没测试 AI 连接",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = when (s.checkOk) { true -> cs.primary; false -> cs.error; null -> cs.onSurfaceVariant },
+                    modifier = Modifier.weight(1f),
+                )
+                TextButton(onClick = { ai.testConnection() }) { Text("测试连接") }
+            }
             HorizontalDivider(color = cs.outlineVariant, modifier = Modifier.padding(vertical = 4.dp))
             Box {
                 val current = s.models.firstOrNull { it.slug == s.prefs.model }?.name ?: s.prefs.model ?: "加载中…"

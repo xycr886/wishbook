@@ -41,11 +41,12 @@ internal object Http {
         headers: Map<String, String> = emptyMap(),
         body: String? = null,
         type: String? = null,
+        readTimeoutMs: Int = 180_000,
     ): HttpURLConnection {
         val c = URL(url).openConnection() as HttpURLConnection
         c.requestMethod = method
         c.connectTimeout = 20_000
-        c.readTimeout = 180_000
+        c.readTimeout = readTimeoutMs
         headers.forEach { (k, v) -> c.setRequestProperty(k, v) }
         if (body != null) {
             c.doOutput = true

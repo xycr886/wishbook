@@ -9,12 +9,21 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
+import java.math.BigInteger
 import java.net.InetAddress
 import java.net.ServerSocket
+import java.net.SocketTimeoutException
 import java.net.URLDecoder
+import java.security.KeyFactory
 import java.security.MessageDigest
+import java.security.Signature
+import java.security.spec.RSAPublicKeySpec
 import java.security.SecureRandom
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicReference
 
 @Serializable
 internal data class Tokens(
@@ -32,8 +41,14 @@ internal data class Tokens(
  * 不需要服务器，也没有 client secret。令牌只保存在本应用的私有存储里。
  */
 internal class Auth(private val sp: SharedPreferences) {
+    private companion object {
+        const val CALLBACK_WAIT_MS = 5 * 60 * 1000L
+        const val CONNECTION_READ_MS = 2_000
+        const val CLOCK_SKEW_MS = 5 * 60 * 1000L
+    }
+
     private val refreshLock = Mutex()
-    @Volatile private var server: ServerSocket? = null
+    private val server = AtomicReference<ServerSocket?>()
 
     /** 每台设备一个稳定且不透明的 ID */
     private val hostId: String
@@ -54,15 +69,17 @@ internal class Auth(private val sp: SharedPreferences) {
 
     // ───────────── 登录 ─────────────
 
-    suspend fun login(openBrowser: suspend (String) -> Unit): Tokens = withContext(Dispatchers.IO) {
+    suspend fun login(
+        openBrowser: suspend (String) -> Unit,
+        onStage: (String) -> Unit,
+    ): Tokens = withContext(Dispatchers.IO) {
         val verifier = random(48)
         val challenge = b64url(MessageDigest.getInstance("SHA-256").digest(verifier.toByteArray()))
         val state = random(24)
         val nonce = random(24)
         val loopback = InetAddress.getByName("127.0.0.1")
         val srv = runCatching { ServerSocket(1455, 4, loopback) }.getOrElse { ServerSocket(0, 4, loopback) }
-        server = srv
-        srv.soTimeout = 10 * 60 * 1000
+        server.set(srv)
         val redirect = "http://127.0.0.1:${srv.localPort}/auth/callback"
         val known = clientId
         val params = buildList {
@@ -82,8 +99,10 @@ internal class Auth(private val sp: SharedPreferences) {
         val url = Siwc.AUTHORIZE + "?" + params.joinToString("&") { Http.enc(it.first) + "=" + Http.enc(it.second) }
 
         try {
+            onStage("等待浏览器回跳…\n在浏览器里登录并授权后，回到心愿簿即可")
             withContext(Dispatchers.Main) { openBrowser(url) }
-            val query = waitForCallback(srv)
+            val query = waitForCallback(srv, state)
+            onStage("已收到浏览器回调，正在向 OpenAI 换取登录凭证…")
             if (query["state"] != state) throw AiError("登录校验失败，请重试")
             query["error"]?.let { throw AiError("登录没有完成：" + (query["error_description"] ?: it)) }
             val code = query["code"] ?: throw AiError("登录没有完成")
@@ -101,12 +120,17 @@ internal class Auth(private val sp: SharedPreferences) {
                     "resource" to Siwc.RESOURCE,
                 ),
                 type = "application/x-www-form-urlencoded",
+                readTimeoutMs = 30_000,
             )
-            val body = Http.text(c)
+            val body = try {
+                Http.text(c)
+            } catch (_: SocketTimeoutException) {
+                throw AiError("已收到浏览器回调，但 OpenAI 凭证响应超时")
+            }
             if (c.responseCode !in 200..299) throw apiError(c.responseCode, body)
             val t = parseTokens(body, previous = null)
-            val claims = t.idToken?.let { jwtPayload(it) }
-            if (claims != null && claims.str("nonce") != null && claims.str("nonce") != nonce) throw AiError("登录校验失败，请重试")
+            onStage("正在校验登录信息…")
+            verifyIdToken(t.idToken ?: throw AiError("登录服务没有返回 ID token"), issued, nonce)
             if (Siwc.PLAN_SCOPE !in t.scope.split(' ')) {
                 throw AiError("登录成功，但这个账号没有授权使用 ChatGPT 套餐额度（需要 Plus 或 Pro）")
             }
@@ -114,44 +138,80 @@ internal class Auth(private val sp: SharedPreferences) {
             t
         } finally {
             runCatching { srv.close() }
-            server = null
+            server.compareAndSet(srv, null)
         }
     }
 
-    fun abortLogin() { runCatching { server?.close() } }
+    fun abortLogin() { runCatching { server.getAndSet(null)?.close() } }
 
-    /** 接收浏览器回调，只处理 /auth/callback，其他请求（如 favicon）回 404 */
-    private fun waitForCallback(srv: ServerSocket): Map<String, String> {
+    private fun waitForCallback(srv: ServerSocket, expectedState: String): Map<String, String> {
+        // 登录可能要收邮件或做两步验证，给足时间
+        val deadline = android.os.SystemClock.elapsedRealtime() + CALLBACK_WAIT_MS
         while (true) {
-            srv.accept().use { s ->
-                val line = s.getInputStream().bufferedReader().readLine() ?: return@use
-                val target = line.split(' ').getOrNull(1) ?: return@use
-                val out = s.getOutputStream()
-                if (!target.startsWith("/auth/callback")) {
-                    out.write("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".toByteArray())
-                    return@use
+            val remaining = deadline - android.os.SystemClock.elapsedRealtime()
+            if (remaining <= 0) throw AiError("5 分钟内没有收到浏览器的登录回调，请重试")
+            srv.soTimeout = remaining.toInt()
+            val socket = try {
+                srv.accept()
+            } catch (_: SocketTimeoutException) {
+                throw AiError("5 分钟内没有收到浏览器的登录回调，请重试")
+            }
+            socket.use { client ->
+                // 每条连接单独限时：浏览器的预连接可能一个字节都不发，不能让它挡住真正的回调
+                client.soTimeout = minOf(CONNECTION_READ_MS, remaining.toInt())
+                try {
+                    val reader = client.getInputStream().bufferedReader()
+                    val request = reader.readLine()?.split(' ') ?: return@use
+                    val target = request.getOrNull(1) ?: return@use
+                    repeat(64) {
+                        val header = reader.readLine() ?: return@use
+                        if (header.isEmpty()) {
+                            val path = target.substringBefore('?')
+                            if (request[0] == "GET" && path == "/") {
+                                respond(client, "200 OK", "Wishbook 回调监听正常")
+                                return@use
+                            }
+                            if (request[0] != "GET" || path != "/auth/callback") {
+                                respond(client, "404 Not Found", "")
+                                return@use
+                            }
+                            val query = target.substringAfter('?', "").split('&').filter { '=' in it }.associate {
+                                URLDecoder.decode(it.substringBefore('='), "UTF-8") to
+                                    URLDecoder.decode(it.substringAfter('='), "UTF-8")
+                            }
+                            if (query["state"] != expectedState) {
+                                respond(client, "400 Bad Request", "这不是当前登录的回调，请回到心愿簿")
+                                return@use
+                            }
+                            runCatching { respond(client, "200 OK", callbackPage(query["code"] != null)) }
+                            return query
+                        }
+                    }
+                } catch (_: java.io.IOException) {
+                    // 不完整的连接直接丢掉，继续等当前这次登录的回调
+                } catch (_: IllegalArgumentException) {
+                    // URL 编码不合法，同样忽略
                 }
-                val q = target.substringAfter('?', "").split('&').filter { '=' in it }.associate {
-                    URLDecoder.decode(it.substringBefore('='), "UTF-8") to URLDecoder.decode(it.substringAfter('='), "UTF-8")
-                }
-                val ok = q["code"] != null
-                val html = callbackPage(ok).toByteArray()
-                out.write(("HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: ${html.size}\r\nConnection: close\r\n\r\n").toByteArray())
-                out.write(html)
-                out.flush()
-                return q
             }
         }
+    }
+
+    private fun respond(client: java.net.Socket, status: String, body: String) {
+        val bytes = body.toByteArray(Charsets.UTF_8)
+        val header = "HTTP/1.1 $status\r\nContent-Type: text/html; charset=utf-8\r\n" +
+            "Content-Length: ${bytes.size}\r\nConnection: close\r\n\r\n"
+        val output = client.getOutputStream()
+        output.write(header.toByteArray(Charsets.US_ASCII))
+        output.write(bytes)
+        output.flush()
     }
 
     private fun callbackPage(ok: Boolean) = """
         <!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
         <title>心愿簿</title></head>
         <body style="margin:0;font-family:sans-serif;background:#F7F4FC;color:#2C2152;text-align:center;padding:30vh 24px 0">
-        <h2 style="font-weight:600">${if (ok) "登录成功" else "登录没有完成"}</h2>
-        <p style="color:#6A6380">${if (ok) "可以回到心愿簿了" else "回到心愿簿重新试一次吧"}</p>
-        <p><a href="wishbook://auth" style="display:inline-block;margin-top:16px;padding:14px 28px;border-radius:24px;background:#7B66C4;color:#fff;text-decoration:none">回到心愿簿</a></p>
-        <script>setTimeout(function(){location.href='wishbook://auth'},400)</script>
+        <h2 style="font-weight:600">${if (ok) "已收到授权" else "登录没有完成"}</h2>
+        <p style="color:#6A6380">${if (ok) "请回到心愿簿，App 正在完成登录" else "回到心愿簿重新试一次吧"}</p>
         </body></html>
     """.trimIndent()
 
@@ -215,6 +275,46 @@ internal class Auth(private val sp: SharedPreferences) {
             email = idToken?.let { jwtPayload(it)?.str("email") } ?: previous?.email,
         )
     }
+
+    /** 按官方文档校验 ID token：签名（OpenAI JWKS）、签发方、受众、过期时间、nonce */
+    private fun verifyIdToken(jwt: String, clientId: String, nonce: String) {
+        val parts = jwt.split('.')
+        if (parts.size != 3) throw AiError("ID token 格式不对")
+        val header = runCatching { Http.json(String(b64dec(parts[0]))) }.getOrNull() ?: throw AiError("ID token 格式不对")
+        val claims = jwtPayload(jwt) ?: throw AiError("ID token 格式不对")
+        if (header.str("alg") != "RS256") throw AiError("ID token 的签名算法不支持：${header.str("alg")}")
+
+        val discovery = Http.json(Http.text(Http.open(Siwc.DISCOVERY, readTimeoutMs = 30_000)))
+            ?: throw AiError("无法读取 OpenAI 登录配置")
+        val issuer = discovery.str("issuer")
+        if (issuer != null && claims.str("iss") != issuer) throw AiError("ID token 的签发方不对")
+        val audiences = when (val aud = claims["aud"]) {
+            is JsonArray -> aud.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }
+            is JsonPrimitive -> listOfNotNull(aud.contentOrNull)
+            else -> emptyList()
+        }
+        if (clientId !in audiences) throw AiError("ID token 不是签发给本应用的")
+        val exp = claims.str("exp")?.toLongOrNull() ?: throw AiError("ID token 缺少过期时间")
+        if (exp * 1000 < System.currentTimeMillis() - CLOCK_SKEW_MS) throw AiError("ID token 已过期，请检查手机时间后重试")
+        if (claims.str("nonce") != nonce) throw AiError("登录校验失败（nonce 不匹配），请重试")
+
+        val jwksUri = discovery.str("jwks_uri") ?: throw AiError("无法读取 OpenAI 签名公钥地址")
+        val keys = (Http.json(Http.text(Http.open(jwksUri, readTimeoutMs = 30_000)))?.get("keys") as? JsonArray).orEmpty()
+            .filterIsInstance<JsonObject>().filter { it.str("kty") == "RSA" }
+        val kid = header.str("kid")
+        val jwk = keys.firstOrNull { it.str("kid") == kid } ?: keys.singleOrNull() ?: throw AiError("找不到 ID token 的签名公钥")
+        val key = KeyFactory.getInstance("RSA").generatePublic(
+            RSAPublicKeySpec(BigInteger(1, b64dec(jwk.str("n")!!)), BigInteger(1, b64dec(jwk.str("e")!!)))
+        )
+        val valid = Signature.getInstance("SHA256withRSA").run {
+            initVerify(key)
+            update("${parts[0]}.${parts[1]}".toByteArray(Charsets.US_ASCII))
+            verify(b64dec(parts[2]))
+        }
+        if (!valid) throw AiError("ID token 签名校验失败")
+    }
+
+    private fun b64dec(s: String): ByteArray = Base64.decode(s, Base64.URL_SAFE or Base64.NO_PADDING or Base64.NO_WRAP)
 
     private fun jwtPayload(jwt: String): JsonObject? = runCatching {
         val part = jwt.split('.')[1]

@@ -11,6 +11,10 @@ import kotlinx.coroutines.flow.update
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.addJsonObject
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
 
 data class ModelInfo(val slug: String, val name: String)
 
@@ -31,6 +35,10 @@ data class AiState(
     val prefs: AiPrefs = AiPrefs(),
     val models: List<ModelInfo> = emptyList(),
     val busy: Busy? = null,
+    val loginStatus: String? = null,
+    /** 登录后用套餐额度发一次最小请求的结果；null 表示还没测 */
+    val check: String? = null,
+    val checkOk: Boolean? = null,
     val proposal: Proposal? = null,
     val message: String? = null,
 )
@@ -41,6 +49,7 @@ class Ai private constructor(context: Context) {
     private val auth = Auth(sp)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var job: Job? = null
+    @Volatile private var loginAttempt = 0
 
     private val _state = MutableStateFlow(
         AiState(signedIn = auth.tokens != null, email = auth.tokens?.email, prefs = loadPrefs())
@@ -70,39 +79,52 @@ class Ai private constructor(context: Context) {
 
     fun login(openBrowser: (String) -> Unit) {
         if (_state.value.busy != null) return
-        _state.update { it.copy(busy = Busy.LOGIN) }
+        val attempt = ++loginAttempt
+        _state.update { it.copy(busy = Busy.LOGIN, loginStatus = "正在打开浏览器…") }
         job = scope.launch {
             try {
-                val t = auth.login { openBrowser(it) }
-                _state.update { it.copy(signedIn = true, email = t.email) }
+                val t = auth.login(openBrowser = { openBrowser(it) }) { stage ->
+                    _state.update { if (attempt == loginAttempt && it.busy == Busy.LOGIN) it.copy(loginStatus = stage) else it }
+                }
+                if (attempt != loginAttempt) return@launch
+                _state.update { it.copy(signedIn = true, email = t.email, loginStatus = null) }
                 say("已登录 ChatGPT")
-                loadModels()
+                // 登录成功不等于套餐额度可用：再发一次最小的 Responses 请求确认
+                scope.launch { if (fetchModels()) runCheck() }
             } catch (e: Throwable) {
-                if (_state.value.busy == Busy.LOGIN) fail(e)
+                if (attempt == loginAttempt && e !is CancellationException) {
+                    _state.update { it.copy(loginStatus = "${it.loginStatus.orEmpty()}\n${e.message ?: "登录失败"}") }
+                    fail(e)
+                }
             } finally {
-                _state.update { it.copy(busy = null) }
+                if (attempt == loginAttempt) _state.update { it.copy(busy = null) }
             }
         }
     }
 
     fun cancel() {
+        loginAttempt++
         auth.abortLogin()
         job?.cancel()
-        _state.update { it.copy(busy = null) }
+        _state.update { it.copy(busy = null, loginStatus = null) }
     }
 
     fun logout() {
         cancel()
         scope.launch {
             auth.logout()
-            _state.update { it.copy(signedIn = false, email = null, models = emptyList()) }
+            _state.update { it.copy(signedIn = false, email = null, models = emptyList(), check = null, checkOk = null) }
         }
     }
 
     // ───────────── 模型 ─────────────
 
     fun loadModels() {
-        scope.launch {
+        scope.launch { fetchModels() }
+    }
+
+    /** 拉取模型列表；成功返回 true */
+    private suspend fun fetchModels(): Boolean {
             try {
                 val list = withContext(Dispatchers.IO) {
                     val c = Http.open("${Siwc.API}/models", headers = mapOf("Authorization" to "Bearer ${auth.accessToken()}"))
@@ -120,9 +142,44 @@ class Ai private constructor(context: Context) {
                     val def = list.firstOrNull { "terra" in it.slug.lowercase() } ?: list.first()
                     setPrefs { it.copy(model = def.slug) }
                 }
+                return list.isNotEmpty()
             } catch (e: Throwable) {
                 fail(e)
+                return false
             }
+    }
+
+    // ───────────── 连接测试 ─────────────
+
+    fun testConnection() {
+        if (!_state.value.signedIn) return
+        scope.launch {
+            if (_state.value.prefs.model == null && !fetchModels()) return@launch
+            runCheck()
+        }
+    }
+
+    /** 用套餐权限发一次最小的 Responses 请求 */
+    private suspend fun runCheck() {
+        val model = _state.value.prefs.model ?: return
+        _state.update { it.copy(check = "正在测试 AI 连接…", checkOk = null) }
+        try {
+            val body = buildJsonObject {
+                put("model", model)
+                put("store", false)
+                put("stream", true)
+                putJsonArray("input") { addJsonObject { put("role", "user"); put("content", "只回复两个字母：OK") } }
+            }
+            val response = respond(body)
+            val text = (response["output"] as? JsonArray).orEmpty().filterIsInstance<JsonObject>()
+                .flatMap { (it["content"] as? JsonArray).orEmpty() }.filterIsInstance<JsonObject>()
+                .mapNotNull { it.str("text") }.joinToString("").trim().take(40)
+            val name = _state.value.models.firstOrNull { it.slug == model }?.name ?: model
+            _state.update { it.copy(check = "AI 连接正常 · $name" + (if (text.isNotEmpty()) " 回复「$text」" else ""), checkOk = true) }
+        } catch (e: Throwable) {
+            if (e is CancellationException) throw e
+            if (e is AiError && e.needLogin) _state.update { it.copy(signedIn = false, email = null) }
+            _state.update { it.copy(check = "AI 连接失败：${e.message ?: e.javaClass.simpleName}", checkOk = false) }
         }
     }
 

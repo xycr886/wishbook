@@ -143,7 +143,7 @@ fun SettingsScreen(store: Store, data: AppData, toast: (String) -> Unit, aiSecti
         }
 
         Text(
-            "心愿簿 1.2 · 共 ${data.items.size} 个心愿",
+            "心愿簿 1.2.1 · 共 ${data.items.size} 个心愿",
             style = MaterialTheme.typography.labelSmall, color = cs.outline,
             modifier = Modifier.fillMaxWidth().padding(vertical = 16.dp), textAlign = androidx.compose.ui.text.style.TextAlign.Center,
         )

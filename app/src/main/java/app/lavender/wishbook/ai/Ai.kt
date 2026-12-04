@@ -178,7 +178,7 @@ class Ai private constructor(context: Context) {
             _state.update { it.copy(check = "AI 连接正常 · $name" + (if (text.isNotEmpty()) " 回复「$text」" else ""), checkOk = true) }
         } catch (e: Throwable) {
             if (e is CancellationException) throw e
-            if (e is AiError && e.needLogin) _state.update { it.copy(signedIn = false, email = null) }
+            // 测试失败只显示原因，不把用户踢出登录（登录本身已经成功）
             _state.update { it.copy(check = "AI 连接失败：${e.message ?: e.javaClass.simpleName}", checkOk = false) }
         }
     }

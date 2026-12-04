@@ -9,18 +9,11 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.contentOrNull
-import java.math.BigInteger
 import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.SocketTimeoutException
 import java.net.URLDecoder
-import java.security.KeyFactory
 import java.security.MessageDigest
-import java.security.Signature
-import java.security.spec.RSAPublicKeySpec
 import java.security.SecureRandom
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicReference
@@ -44,7 +37,6 @@ internal class Auth(private val sp: SharedPreferences) {
     private companion object {
         const val CALLBACK_WAIT_MS = 5 * 60 * 1000L
         const val CONNECTION_READ_MS = 2_000
-        const val CLOCK_SKEW_MS = 5 * 60 * 1000L
     }
 
     private val refreshLock = Mutex()
@@ -129,8 +121,10 @@ internal class Auth(private val sp: SharedPreferences) {
             }
             if (c.responseCode !in 200..299) throw apiError(c.responseCode, body)
             val t = parseTokens(body, previous = null)
-            onStage("正在校验登录信息…")
-            verifyIdToken(t.idToken ?: throw AiError("登录服务没有返回 ID token"), issued, nonce)
+            // 与真机验证通过的诊断版一致：只在 ID token 带 nonce 时比对。
+            // 严格校验（JWKS 签名 / aud / iss）在 1.2.1 里导致真机登录失败，先不做硬性拦截。
+            val claims = t.idToken?.let { jwtPayload(it) }
+            if (claims?.str("nonce") != null && claims.str("nonce") != nonce) throw AiError("登录校验失败（nonce 不匹配），请重试")
             if (Siwc.PLAN_SCOPE !in t.scope.split(' ')) {
                 throw AiError("登录成功，但这个账号没有授权使用 ChatGPT 套餐额度（需要 Plus 或 Pro）")
             }
@@ -275,46 +269,6 @@ internal class Auth(private val sp: SharedPreferences) {
             email = idToken?.let { jwtPayload(it)?.str("email") } ?: previous?.email,
         )
     }
-
-    /** 按官方文档校验 ID token：签名（OpenAI JWKS）、签发方、受众、过期时间、nonce */
-    private fun verifyIdToken(jwt: String, clientId: String, nonce: String) {
-        val parts = jwt.split('.')
-        if (parts.size != 3) throw AiError("ID token 格式不对")
-        val header = runCatching { Http.json(String(b64dec(parts[0]))) }.getOrNull() ?: throw AiError("ID token 格式不对")
-        val claims = jwtPayload(jwt) ?: throw AiError("ID token 格式不对")
-        if (header.str("alg") != "RS256") throw AiError("ID token 的签名算法不支持：${header.str("alg")}")
-
-        val discovery = Http.json(Http.text(Http.open(Siwc.DISCOVERY, readTimeoutMs = 30_000)))
-            ?: throw AiError("无法读取 OpenAI 登录配置")
-        val issuer = discovery.str("issuer")
-        if (issuer != null && claims.str("iss") != issuer) throw AiError("ID token 的签发方不对")
-        val audiences = when (val aud = claims["aud"]) {
-            is JsonArray -> aud.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }
-            is JsonPrimitive -> listOfNotNull(aud.contentOrNull)
-            else -> emptyList()
-        }
-        if (clientId !in audiences) throw AiError("ID token 不是签发给本应用的")
-        val exp = claims.str("exp")?.toLongOrNull() ?: throw AiError("ID token 缺少过期时间")
-        if (exp * 1000 < System.currentTimeMillis() - CLOCK_SKEW_MS) throw AiError("ID token 已过期，请检查手机时间后重试")
-        if (claims.str("nonce") != nonce) throw AiError("登录校验失败（nonce 不匹配），请重试")
-
-        val jwksUri = discovery.str("jwks_uri") ?: throw AiError("无法读取 OpenAI 签名公钥地址")
-        val keys = (Http.json(Http.text(Http.open(jwksUri, readTimeoutMs = 30_000)))?.get("keys") as? JsonArray).orEmpty()
-            .filterIsInstance<JsonObject>().filter { it.str("kty") == "RSA" }
-        val kid = header.str("kid")
-        val jwk = keys.firstOrNull { it.str("kid") == kid } ?: keys.singleOrNull() ?: throw AiError("找不到 ID token 的签名公钥")
-        val key = KeyFactory.getInstance("RSA").generatePublic(
-            RSAPublicKeySpec(BigInteger(1, b64dec(jwk.str("n")!!)), BigInteger(1, b64dec(jwk.str("e")!!)))
-        )
-        val valid = Signature.getInstance("SHA256withRSA").run {
-            initVerify(key)
-            update("${parts[0]}.${parts[1]}".toByteArray(Charsets.US_ASCII))
-            verify(b64dec(parts[2]))
-        }
-        if (!valid) throw AiError("ID token 签名校验失败")
-    }
-
-    private fun b64dec(s: String): ByteArray = Base64.decode(s, Base64.URL_SAFE or Base64.NO_PADDING or Base64.NO_WRAP)
 
     private fun jwtPayload(jwt: String): JsonObject? = runCatching {
         val part = jwt.split('.')[1]

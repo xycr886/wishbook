@@ -14,7 +14,7 @@
 ![APK](https://img.shields.io/badge/APK-~1.2%20MB-B7A3E8)
 [![License: MIT](https://img.shields.io/badge/License-MIT-C0729E)](LICENSE)
 
-[下载最新版 APK](https://github.com/xycr886/wishbook/releases/latest)
+[下载最新版 APK（1.2.1 登录诊断版）](https://github.com/xycr886/wishbook/releases/download/diagnostic-1.2.1/wishbook-1.2.1-diagnostic.apk) · [发布说明](https://github.com/xycr886/wishbook/releases/tag/diagnostic-1.2.1)
 
 </div>
 
@@ -39,7 +39,9 @@
 
 ## 安装
 
-到 [Releases](https://github.com/xycr886/wishbook/releases/latest) 下载 `wishbook-x.y.apk`，在手机上打开安装（需要允许「安装未知来源应用」）。
+下载 [心愿簿 1.2.1 登录诊断版 APK](https://github.com/xycr886/wishbook/releases/download/diagnostic-1.2.1/wishbook-1.2.1-diagnostic.apk)，在安卓手机上打开安装。诊断版作为独立应用安装，可以与原版并存。
+
+其他版本见 [Releases](https://github.com/xycr886/wishbook/releases)。
 
 需要 Android 8.0 或以上。
 

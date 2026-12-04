@@ -36,8 +36,10 @@ README 用用户的语言写（这个用户用简体中文）。截图缩到 540
 
 ## 4. 推送
 
+- **仓库由 Claude 自己创建，不要让用户先去建。** 用 `gh api user --jq .login` 确认当前连接的账号（这个用户用的是 `xycr886`），再用 `gh api user/repos -f name=<名字> -F private=true` 创建，然后用 add_repo（access: push）挂到会话上，在本地项目里 `git remote add origin` 后推送
+- 如果建仓库失败，先重试一次、检查连接的是哪个账号，再把具体报错告诉用户；不要一上来就让用户去新建
 - 默认分支用 `main`，提交信息写清楚
-- 如果这个环境只能创建私有仓库，就先建私有仓库推上去，再告诉用户在 GitHub 的 Settings → General → Danger Zone → Change visibility 改成公开
+- 云端会话通常只能建私有仓库、不能发 Release、不能改可见性。遇到这些限制就把其余工作做完，最后一次性告诉用户剩下要点的地方（Settings → Danger Zone → Change visibility；Releases → Draft a new release）
 - 推完把仓库链接、Release 链接和还需要用户自己做的事（改公开、配置 Secrets）一起告诉用户
 
 ## 5. 保持克制

@@ -1,0 +1,17 @@
+# 心愿簿 Wishbook — 开发说明
+
+安卓 App，Kotlin + Jetpack Compose，单模块 `app/`。
+
+## 常用命令
+
+- 单元测试 + 截图测试：`./gradlew testDebugUnitTest`（截图输出到 `app/build/shots/`）
+- 打包：`./gradlew assembleRelease`
+
+## 约定
+
+- 金额一律用最小单位的 `Long`（日元 1、人民币/美元 0.01），不要用浮点数存钱
+- 记账逻辑都放在 `data/Model.kt` 的纯函数里，并在 `LogicTest` / `CurrencyTest` 里补测试
+- AI 相关的请求构造和解析放在 `ai/Planner.kt`（纯函数），在 `PlannerTest` 里测试
+- 尽量不加新依赖；这个项目刻意保持轻量，加功能前先想想能不能不加
+- 改了数据格式要升 `AppData.SCHEMA_VERSION`，并保证旧备份能导入
+- `keystore/`、`keystore.properties`、`local.properties` 不能提交

@@ -12,6 +12,8 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
+    env:
+      HAS_KEY: ${{ secrets.KEYSTORE_BASE64 != '' }}
     steps:
       - uses: actions/checkout@v4
 
@@ -55,7 +57,8 @@ jobs:
           path: wishbook-*.apk
 
       - name: Publish release
-        if: startsWith(github.ref, 'refs/tags/v')
+        # 只有用正式密钥签名的包才发布，避免 debug 签名的包无法覆盖安装
+        if: startsWith(github.ref, 'refs/tags/v') && env.HAS_KEY == 'true'
         uses: softprops/action-gh-release@v2
         with:
           files: wishbook-*.apk

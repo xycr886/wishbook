@@ -30,20 +30,22 @@ object Planner {
 
     val INSTRUCTIONS = """
         你是「心愿簿」App 里的购物预算规划助手。用户会给你每个月的预算、已经花掉的钱，以及想买的心愿清单。
-        你要为清单里的每一件心愿决定：安排在哪个月买、分几个月攒，还是暂不安排。
+        你要为清单里的每一件心愿决定：安排在哪个月买、分几个月攒，还是暂不安排。怎么排由你判断，下面是目标和参考，不是死规定。
 
-        规则：
-        1. 每个月新安排的金额合计，不要超过该月「budget − already_spent」。carry_over 为 true 时，前面月份没用完的钱会累积到后面，可以利用；超支也会从后面扣。
-        2. priority 为「特别想要」的优先安排；同一优先级里，兼顾先后（id 小的先来）和价格。
-        3. 单月放不下的，分多个月攒（months > 1）。App 会把剩余金额平均分到每个月，最多 24 个月。
-        4. saved 是已经存入的部分，不用再安排；你安排的是 price − saved。
-        5. 不要安排到 today_month 之前。
-        6. 钱实在不够时，用 action = "clear"（取消现有安排）或 "keep"（保持不动），并在 reason 里说明。
-        7. 现有安排已经合理的就用 "keep"，不要为了改而改。
-        8. 有 user_request 时，优先满足它。is_new 为 true 的是用户刚加进来的心愿。
-        9. 金额都是记账货币的最小单位整数（见 amount_unit）。
+        目标：让用户每个月都不超支，又能尽早买到更想要的东西。
+        - 「特别想要」一般排在「普通」前面；同一档里兼顾先来后到、价格和备注里写的用途或时间要求。
+        - 每月新安排的合计最好不超过该月「budget − already_spent」。carry_over 为 true 时，前面月份没用完的钱会结转到后面，超支也会从后面扣。
+        - 便宜的东西这个月放不下，就整件推到下个月或更晚，不必着急。推迟是很正常的选择。
+        - 分期只用于单月预算装不下的大件，期数够用就好。
+        - saved 是已经存入的部分，你安排的是 price − saved。不要安排到 today_month 之前。
+        - 现有安排已经合理的就 "keep"，不要为了改而改；钱实在不够的可以 "clear" 并说明原因。
+        - 有 user_request 时优先照它来。is_new 为 true 的是用户刚加进来的心愿。
+        - maybe_later 里是用户标为「随缘」的东西，只供参考，不要安排它们，也不用为它们给 change。
 
-        你必须调用 propose_plan 工具，并为每一件心愿给出一条 change。summary 和 reason 都用简体中文，简短自然。
+        唯一的硬性限制：价格（扣除已存入）不超过开始月份单月预算的，App 一律不分期，会整件放到第一个放得下的月份。所以小额物品请直接给 months = 1。
+        金额都是记账货币的最小单位整数（见 amount_unit）。
+
+        你必须调用 propose_plan 工具，为 wishes 里的每一件心愿给出一条 change。summary 和 reason 都用简体中文，简短自然。
     """.trimIndent()
 
     fun tool(): JsonObject = buildJsonObject {
@@ -110,7 +112,7 @@ object Planner {
             }
         }
         putJsonArray("wishes") {
-            d.items.filter { it.status == Status.WANT }.sortedBy { it.id }.forEach { item ->
+            d.items.filter { it.status == Status.WANT && !it.isMaybe }.sortedBy { it.id }.forEach { item ->
                 val allocs = d.allocsOf(item.id)
                 addJsonObject {
                     put("id", item.id)
@@ -127,6 +129,10 @@ object Planner {
                     if (item.id == newItemId) put("is_new", true)
                 }
             }
+        }
+        val maybe = d.items.filter { it.status == Status.WANT && it.isMaybe }.sortedBy { it.id }
+        if (maybe.isNotEmpty()) putJsonArray("maybe_later") {
+            maybe.forEach { item -> addJsonObject { put("name", item.name); put("price", d.basePrice(item)) } }
         }
         if (!request.isNullOrBlank()) put("user_request", request)
     }.toString()
@@ -176,14 +182,19 @@ object Planner {
         return (args.str("summary") ?: "") to changes
     }
 
-    /** 把建议应用到数据上；不认识的物品、已买的物品、非法参数都会被忽略或修正 */
+    /**
+     * 把建议应用到数据上；不认识的物品、已买的、随缘的、非法参数都会被忽略或修正。
+     * 小额（不超过开始月份单月预算）一律不分期，整件放到第一个放得下的月份。
+     */
     fun apply(d: AppData, changes: List<PlanChange>, now: Int): AppData = changes.fold(d) { acc, c ->
         val item = acc.item(c.itemId)
-        if (item == null || item.status != Status.WANT) return@fold acc
+        if (item == null || item.status != Status.WANT || item.isMaybe) return@fold acc
         when (c.action) {
             "plan" -> {
                 val start = if (YM.valid(c.start)) maxOf(c.start, now) else now
-                acc.plan(item.id, start, c.months.coerceIn(1, 24))
+                val months = c.months.coerceIn(1, 24)
+                if (months > 1 && acc.isSmall(item.id, start)) acc.plan(item.id, acc.firstFit(item.id, start), 1)
+                else acc.plan(item.id, start, months)
             }
             "clear" -> acc.unplan(item.id)
             else -> acc

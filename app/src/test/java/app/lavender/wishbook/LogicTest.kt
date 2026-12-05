@@ -100,4 +100,24 @@ class LogicTest {
         assertEquals(listOf(6L), bad.allocations.map { it.id })
         assertEquals(7L, bad.nextId)
     }
+
+    @Test fun maybeKeepsSavedDeposits() {
+        val (d0, id) = base()
+        var d = d0.plan(id, 202612, 4)
+        d = d.toggleSaved(d.allocsOf(id)[0].id).setPriority(id, Priority.MAYBE)
+        assertEquals(listOf(true), d.allocsOf(id).map { it.done })
+    }
+
+    @Test fun wantGroupsByMonth() {
+        var d = AppData(settings = Settings(defaultBudget = 30000))
+        fun add(n: String, p: Long, pr: Int = 1): Long { val r = d.upsertItem(Item(0, n, p, pr)); d = r.first; return r.second }
+        val cam = add("相机", 100000); val book = add("书", 3000); val lamp = add("灯", 5000); val bjd = add("BJD", 600, Priority.MAYBE)
+        d = d.plan(cam, 202612, 4).plan(book, 202701, 1)
+        val g = app.lavender.wishbook.ui.wantGroups(d, d.items)
+        assertEquals(listOf(202612, 202701, 202702, 202703), g.months.map { it.first })
+        assertEquals(listOf("相机", "书"), g.months[1].second.map { it.item.name })
+        assertEquals("2/4", g.months[1].second[0].let { "${it.index}/${it.total}" })
+        assertEquals(listOf(lamp), g.unplanned.map { it.id })
+        assertEquals(listOf(bjd), g.maybe.map { it.id })
+    }
 }

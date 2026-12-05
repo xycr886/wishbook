@@ -9,6 +9,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
@@ -22,6 +23,7 @@ fun ListScreen(data: AppData, open: (Modal) -> Unit) {
     var catId by rememberSaveable { mutableStateOf<Long?>(null) }
     var sort by rememberSaveable { mutableIntStateOf(0) }
     var sortMenu by remember { mutableStateOf(false) }
+    var showMaybe by rememberSaveable { mutableStateOf(false) }
 
     val filtered = remember(data, showBought, catId, sort) {
         data.items
@@ -36,7 +38,7 @@ fun ListScreen(data: AppData, open: (Modal) -> Unit) {
     }
 
     LazyColumn(
-        modifier = Modifier.fillMaxSize(),
+        modifier = Modifier.fillMaxSize().testTag("wishList"),
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 96.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
@@ -59,9 +61,11 @@ fun ListScreen(data: AppData, open: (Modal) -> Unit) {
         }
         item {
             Row(Modifier.fillMaxWidth().padding(start = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                val total = filtered.sumOf { if (showBought) data.basePaid(it) else data.basePrice(it) }
+                // 随缘的不算进合计
+                val counted = if (showBought) filtered else filtered.filterNot { it.isMaybe }
+                val total = counted.sumOf { if (showBought) data.basePaid(it) else data.basePrice(it) }
                 Text(
-                    if (showBought) "共 ${filtered.size} 件 · 累计花费 ${money(total)}" else "共 ${filtered.size} 件 · 合计 ${money(total)}",
+                    if (showBought) "共 ${counted.size} 件 · 累计花费 ${money(total)}" else "共 ${counted.size} 件 · 合计 ${money(total)}",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.weight(1f),
@@ -92,7 +96,82 @@ fun ListScreen(data: AppData, open: (Modal) -> Unit) {
                 items(list, key = { it.id }) { BoughtCard(it, data.category(it.categoryId)) { open(Modal.Actions(it.id, null)) } }
             }
         } else {
-            items(filtered, key = { it.id }) { WishCard(data, it) { open(Modal.Actions(it.id, null)) } }
+            val g = wantGroups(data, filtered)
+            g.months.forEach { (m, rows) ->
+                val over = data.stats(m).afterPlan
+                item(key = "m$m") {
+                    SectionHeader(
+                        YM.label(m),
+                        "合计 ${money(rows.sumOf { it.alloc.amount })}" + if (over < 0) " · 超支 ${money(-over)}" else "",
+                        trailingColor = if (over < 0) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                items(rows, key = { "a${it.alloc.id}" }) { r -> MonthWishCard(data, r) { open(Modal.Actions(r.item.id, m)) } }
+            }
+            if (g.unplanned.isNotEmpty()) {
+                item(key = "unplanned") { SectionHeader("未安排", "${g.unplanned.size} 件 · ${money(g.unplanned.sumOf { data.basePrice(it) })}") }
+                items(g.unplanned, key = { it.id }) { WishCard(data, it) { open(Modal.Actions(it.id, null)) } }
+            }
+            if (g.maybe.isNotEmpty()) {
+                item(key = "maybe") {
+                    SectionHeader(
+                        (if (showMaybe) "▾ " else "▸ ") + "随缘",
+                        "${g.maybe.size} 件 · 不计入预算",
+                        onClick = { showMaybe = !showMaybe },
+                    )
+                }
+                if (showMaybe) items(g.maybe, key = { it.id }) { WishCard(data, it) { open(Modal.Actions(it.id, null)) } }
+            }
+        }
+    }
+}
+
+/** 「想要」页的分组：按计划月份（分期的每期各算一次）、未安排、随缘 */
+data class WantGroups(
+    val months: List<Pair<Int, List<MonthRow>>>,
+    val unplanned: List<Item>,
+    val maybe: List<Item>,
+)
+
+/** items 已按用户选的方式排好序，组内沿用这个顺序 */
+fun wantGroups(d: AppData, items: List<Item>): WantGroups {
+    val order = items.withIndex().associate { it.value.id to it.index }
+    val active = items.filterNot { it.isMaybe }
+    val rows = active.flatMap { item ->
+        val all = d.allocsOf(item.id)
+        all.mapIndexed { i, a -> MonthRow(a, item, i + 1, all.size) }
+    }
+    val months = rows.groupBy { it.alloc.month }.toSortedMap()
+        .map { (m, l) -> m to l.sortedBy { order[it.item.id] } }
+    return WantGroups(
+        months = months,
+        unplanned = active.filter { d.allocsOf(it.id).isEmpty() },
+        maybe = items.filter { it.isMaybe },
+    )
+}
+
+@Composable
+private fun MonthWishCard(data: AppData, r: MonthRow, onClick: () -> Unit) {
+    val cs = MaterialTheme.colorScheme
+    Panel(onClick = onClick) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            PriorityDot(r.item.priority)
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                ItemTitle(r.item)
+                Spacer(Modifier.height(4.dp))
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    CatTag(data.category(r.item.categoryId))
+                    val text = buildString {
+                        if (r.installment) append("第 ${r.index}/${r.total} 期 · 全价 ${money(r.item.price, r.item.currency)}")
+                        else if (r.item.currency != data.settings.currency) append(money(r.item.price, r.item.currency))
+                        if (r.alloc.done) append(if (isEmpty()) "已存" else " · 已存")
+                    }
+                    if (text.isNotEmpty()) Text(text, style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
+                }
+            }
+            Spacer(Modifier.width(8.dp))
+            Text(money(r.alloc.amount), style = MaterialTheme.typography.titleMedium, color = if (r.alloc.done) cs.onSurfaceVariant else cs.onSurface)
         }
     }
 }

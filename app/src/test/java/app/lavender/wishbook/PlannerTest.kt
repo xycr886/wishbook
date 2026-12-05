@@ -78,8 +78,44 @@ class PlannerTest {
         assertTrue(Planner.apply(out, listOf(PlanChange(ids[1], "clear", 0, 0, "")), 202612).allocsOf(ids[1]).isEmpty())
     }
 
-    @Test fun twoLevelPriorityMigration() {
-        val d = AppData(items = listOf(Item(1, "a", 1, priority = 0), Item(2, "b", 1, priority = 2))).sanitized()
+    @Test fun legacyLowPriorityBecomesNormal() {
+        // 版本 3 之前的 2 是旧的「低」
+        val d = AppData(schemaVersion = 2, items = listOf(Item(1, "a", 1, priority = 0), Item(2, "b", 1, priority = 2))).sanitized()
         assertEquals(listOf(0, 1), d.items.map { it.priority })
+        assertEquals(AppData.SCHEMA_VERSION, d.schemaVersion)
+        // 版本 3 的 2 是随缘，保留
+        val v3 = AppData(items = listOf(Item(1, "a", 1, priority = 2), Item(2, "b", 1, priority = 7))).sanitized()
+        assertEquals(listOf(2, 2), v3.items.map { it.priority })
+    }
+
+    @Test fun smallItemsAreNotSplit() {
+        // 预算每月 30000；书 3000、大衣 24000 都是小额，AI 要分期也会被改成一次性
+        val (d0, ids) = sample()
+        val d = d0.copy(settings = d0.settings.copy(defaultBudget = 30000))
+        val out = Planner.apply(d, listOf(
+            PlanChange(ids[2], "plan", 202612, 4, ""),
+            PlanChange(ids[0], "plan", 202612, 5, ""),                // 相机 120000 是大件，照常分期
+        ), now = 202612)
+        assertEquals(listOf(202612 to 3000L), out.allocsOf(ids[2]).map { it.month to it.amount })
+        assertEquals(5, out.allocsOf(ids[0]).size)
+    }
+
+    @Test fun smallItemMovesToFirstMonthWithRoom() {
+        val (d0, ids) = sample()
+        // 12 月已被相机整件占掉，大衣 24000 放不下，整件挪到 1 月
+        val d = d0.copy(settings = d0.settings.copy(defaultBudget = 30000)).plan(ids[0], 202612, 1)
+        val out = Planner.apply(d, listOf(PlanChange(ids[1], "plan", 202612, 4, "")), now = 202612)
+        assertEquals(listOf(202701 to 24000L), out.allocsOf(ids[1]).map { it.month to it.amount })
+    }
+
+    @Test fun maybeItemsAreLeftAlone() {
+        var (d, ids) = sample()
+        d = d.plan(ids[2], 202612, 1).setPriority(ids[2], Priority.MAYBE)
+        assertTrue(d.allocsOf(ids[2]).isEmpty())                     // 改成随缘时撤掉计划
+        val ctx = Json.parseToJsonElement(Planner.context(d, 202612, null, null)).jsonObject
+        assertEquals(2, ctx["wishes"]!!.jsonArray.size)
+        assertEquals("书", ctx["maybe_later"]!!.jsonArray[0].jsonObject["name"]!!.jsonPrimitive.content)
+        val out = Planner.apply(d, listOf(PlanChange(ids[2], "plan", 202612, 1, "")), now = 202612)
+        assertTrue(out.allocsOf(ids[2]).isEmpty())                   // AI 不能安排随缘的
     }
 }

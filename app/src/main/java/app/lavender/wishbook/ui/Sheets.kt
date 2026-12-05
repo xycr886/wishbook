@@ -152,8 +152,15 @@ fun ItemActionsSheet(store: Store, data: AppData, item: Item, month: Int?, set: 
         Column {
             if (item.status == Status.WANT) {
                 ActionRow(Icons.Rounded.ShoppingCart, "标记为已购买") { set(Modal.Buy(item.id, month ?: YM.now())) }
-                ActionRow(Icons.Rounded.DateRange, if (allocs.any { !it.done }) "重新安排 / 分期" else "安排到月份 / 分期") {
-                    set(Modal.Plan(item.id, month ?: allocs.firstOrNull { !it.done }?.month ?: YM.now()))
+                if (item.isMaybe) {
+                    ActionRow(Icons.Rounded.DateRange, "加入计划（改为普通）") {
+                        store.update { it.setPriority(item.id, Priority.NORMAL) }
+                        set(Modal.Plan(item.id, store.state.value.firstFit(item.id, YM.now())))
+                    }
+                } else {
+                    ActionRow(Icons.Rounded.DateRange, if (allocs.any { !it.done }) "重新安排 / 分期" else "安排到月份 / 分期") {
+                        set(Modal.Plan(item.id, month ?: allocs.firstOrNull { !it.done }?.month ?: YM.now()))
+                    }
                 }
                 if (here != null && allocs.size > 1) {
                     if (!here.done) ActionRow(Icons.Rounded.CheckCircle, "这期已存入") {
@@ -170,6 +177,9 @@ fun ItemActionsSheet(store: Store, data: AppData, item: Item, month: Int?, set: 
                     ActionRow(Icons.Rounded.Close, "取消未完成的计划") {
                         store.update { it.unplan(item.id) }; close()
                     }
+                }
+                if (!item.isMaybe) ActionRow(Icons.Rounded.FavoriteBorder, "改为随缘（先放着，不进计划）") {
+                    store.update { it.setPriority(item.id, Priority.MAYBE) }; close(); toast("已改为随缘")
                 }
             } else {
                 ActionRow(Icons.Rounded.Refresh, "撤销购买（改回想要）") {

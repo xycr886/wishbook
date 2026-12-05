@@ -34,7 +34,7 @@ data class Item(
     val name: String,
     /** 以 currency 的最小单位计 */
     val price: Long,
-    /** 0 特别想要 / 1 普通 */
+    /** 0 特别想要 / 1 普通 / 2 随缘（不进每月计划） */
     val priority: Int = 1,
     val categoryId: Long? = null,
     val note: String = "",
@@ -93,8 +93,17 @@ data class AppData(
     val budgets: List<MonthBudget> = emptyList(),
     val allocations: List<Allocation> = emptyList(),
 ) {
-    companion object { const val SCHEMA_VERSION = 2 }
+    companion object { const val SCHEMA_VERSION = 3 }
 }
+
+/** 优先级：随缘的心愿只放在清单里，不进每月计划 */
+object Priority {
+    const val HIGH = 0
+    const val NORMAL = 1
+    const val MAYBE = 2
+}
+
+val Item.isMaybe get() = priority == Priority.MAYBE
 
 // ───────────────────────── 货币 ─────────────────────────
 
@@ -181,6 +190,8 @@ fun AppData.upsertItem(draft: Item): Pair<AppData, Long> {
     }
     val old = item(draft.id) ?: return this to draft.id
     var d = copy(items = items.map { if (it.id == draft.id) draft else it })
+    // 改成随缘：未完成的计划撤掉，已存入的保留
+    if (draft.isMaybe && !old.isMaybe) return d.unplan(draft.id) to draft.id
     // 改了价格：差额由最后一笔未确认的分配承担
     if (d.basePrice(old) != d.basePrice(draft) && draft.status == Status.WANT) {
         val mine = d.allocsOf(draft.id)
@@ -209,6 +220,29 @@ fun AppData.plan(itemId: Long, start: Int, months: Int): AppData {
         .map { i -> Allocation(next++, itemId, YM.plus(start, i), base + if (i == n - 1) rem else 0) }
         .filter { it.amount > 0 }
     return copy(nextId = next, allocations = kept + new)
+}
+
+/** 不超过 month 当月预算的算小额，小额不分期 */
+fun AppData.isSmall(itemId: Long, month: Int) = remainingToPlan(itemId) <= budgetOf(month)
+
+/**
+ * 从 from 起找第一个放得下这件心愿（整件）的月份；最多往后看 horizon 个月，都放不下就用 from。
+ * 「放得下」= 撤掉它自己的旧计划后，该月计划后余额（开了结转时含结转）够用。
+ */
+fun AppData.firstFit(itemId: Long, from: Int, horizon: Int = 24): Int {
+    val need = remainingToPlan(itemId)
+    val d = unplan(itemId)
+    for (i in 0 until horizon) {
+        val m = YM.plus(from, i)
+        if (d.stats(m).afterPlan >= need) return m
+    }
+    return from
+}
+
+/** 修改优先级；改成随缘时撤掉未完成的计划 */
+fun AppData.setPriority(itemId: Long, p: Int): AppData {
+    val it = item(itemId) ?: return this
+    return upsertItem(it.copy(priority = p.coerceIn(Priority.HIGH, Priority.MAYBE))).first
 }
 
 fun AppData.unplan(itemId: Long, month: Int? = null) = copy(
@@ -267,20 +301,24 @@ fun AppData.deleteCategory(id: Long) = copy(
     items = items.map { if (it.categoryId == id) it.copy(categoryId = null) else it },
 )
 
-/** 导入或读取时清理：去重、去掉孤立引用、修正 nextId。 */
+/** 导入或读取时清理：去重、去掉孤立引用、修正 nextId、迁移旧版本数据。 */
 fun AppData.sanitized(): AppData {
     val cats = categories.distinctBy { it.id }
     val catIds = cats.map { it.id }.toSet()
+    // 版本 3 之前没有「随缘」，priority = 2 是 1.1 的「低」，按普通处理
+    val legacy = schemaVersion < 3
     val its = items.distinctBy { it.id }.map {
         var x = it
+        if (legacy && x.priority == Priority.MAYBE) x = x.copy(priority = Priority.NORMAL)
         if (x.categoryId != null && x.categoryId !in catIds) x = x.copy(categoryId = null)
         if (x.boughtMonth != null && !YM.valid(x.boughtMonth!!)) x = x.copy(boughtMonth = null)
-        x.copy(priority = x.priority.coerceIn(0, 1))
+        x.copy(priority = x.priority.coerceIn(Priority.HIGH, Priority.MAYBE))
     }
     val itemIds = its.map { it.id }.toSet()
     val als = allocations.distinctBy { it.id }.filter { it.itemId in itemIds && YM.valid(it.month) }
     val maxId = (cats.map { it.id } + its.map { it.id } + als.map { it.id }).maxOrNull() ?: 0
     return copy(
+        schemaVersion = AppData.SCHEMA_VERSION,
         exportedAt = null,
         categories = cats,
         items = its,

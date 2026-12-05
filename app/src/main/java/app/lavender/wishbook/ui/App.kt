@@ -99,8 +99,9 @@ fun WishApp(store: Store, ai: Ai) {
     }
 
     ModalHost(store, data, modal, { modal = it }, toast, onNewItem = { id, assignMonth ->
-        // 开启自动安排时，新心愿交给 AI 统一排；否则走手动安排
-        if (aiState.signedIn && aiState.prefs.auto && aiState.busy == null) {
+        // 随缘的不安排；开启自动安排时，新心愿交给 AI 统一排；否则走手动安排
+        if (store.state.value.item(id)?.isMaybe == true) modal = null
+        else if (aiState.signedIn && aiState.prefs.auto && aiState.busy == null) {
             modal = null
             val name = store.state.value.item(id)?.name ?: ""
             ai.plan(store.state.value, assignMonth?.let { "用户刚加了「$name」，想放在${YM.label(it)}" }, newItemId = id)
@@ -145,7 +146,7 @@ private fun ModalHost(
         is Modal.Actions -> data.item(m.itemId)?.let { ItemActionsSheet(store, data, it, m.month, set, toast) }
         is Modal.Plan -> data.item(m.itemId)?.let { item ->
             PlanSheet(data, item, m.start, close) { start, n ->
-                store.update { it.plan(item.id, start, n) }
+                store.update { (if (item.isMaybe) it.setPriority(item.id, Priority.NORMAL) else it).plan(item.id, start, n) }
                 close()
                 toast(if (n == 1) "已安排到${YM.label(start)}" else "已分 $n 个月安排")
             }

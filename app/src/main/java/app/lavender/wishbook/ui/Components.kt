@@ -1,6 +1,7 @@
 package app.lavender.wishbook.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
@@ -71,7 +72,7 @@ fun moneyInput(minor: Long, cur: Currency): String =
     if (cur.decimals == 0) minor.toString()
     else java.math.BigDecimal.valueOf(minor, cur.decimals).stripTrailingZeros().toPlainString()
 
-val PriorityLabels = listOf("特别想要", "普通")
+val PriorityLabels = listOf("特别想要", "普通", "随缘")
 
 @Composable
 fun priorityColor(p: Int): Color = when (p) {
@@ -101,8 +102,11 @@ fun Panel(
 @Composable
 fun PriorityDot(p: Int) {
     Box(Modifier.size(16.dp), contentAlignment = Alignment.Center) {
-        if (p == 0) Icon(Icons.Rounded.Star, contentDescription = "特别想要", tint = priorityColor(p), modifier = Modifier.size(16.dp))
-        else Box(Modifier.size(8.dp).clip(CircleShape).background(priorityColor(p)))
+        when (p) {
+            0 -> Icon(Icons.Rounded.Star, contentDescription = "特别想要", tint = priorityColor(p), modifier = Modifier.size(16.dp))
+            2 -> Box(Modifier.size(9.dp).border(1.5.dp, MaterialTheme.colorScheme.outline, CircleShape))
+            else -> Box(Modifier.size(8.dp).clip(CircleShape).background(priorityColor(p)))
+        }
     }
 }
 
@@ -122,13 +126,19 @@ fun CatTag(cat: Category?) {
 }
 
 @Composable
-fun SectionHeader(title: String, trailing: String? = null) {
+fun SectionHeader(
+    title: String,
+    trailing: String? = null,
+    trailingColor: Color = MaterialTheme.colorScheme.onSurfaceVariant,
+    onClick: (() -> Unit)? = null,
+) {
     Row(
-        Modifier.fillMaxWidth().padding(start = 4.dp, end = 4.dp, top = 10.dp, bottom = 2.dp),
+        Modifier.fillMaxWidth().then(if (onClick != null) Modifier.clip(MaterialTheme.shapes.small).clickable(onClick = onClick) else Modifier)
+            .padding(start = 4.dp, end = 4.dp, top = 10.dp, bottom = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(title, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
-        if (trailing != null) Text(trailing, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (trailing != null) Text(trailing, style = MaterialTheme.typography.labelLarge, color = trailingColor)
     }
 }
 
@@ -221,7 +231,7 @@ fun ItemTitle(item: Item, modifier: Modifier = Modifier) {
 /** 清单里显示的计划状态 */
 fun planText(d: AppData, item: Item): String {
     val a = d.allocsOf(item.id)
-    if (a.isEmpty()) return "未安排"
+    if (a.isEmpty()) return if (item.priority == 2) "随缘" else "未安排"
     if (a.size == 1) return if (a[0].done) "${YM.short(a[0].month)} 已存" else "${YM.short(a[0].month)} 计划"
     return "分${a.size}期 · ${YM.short(a.first().month)}起 · 已存${a.count { it.done }}期"
 }

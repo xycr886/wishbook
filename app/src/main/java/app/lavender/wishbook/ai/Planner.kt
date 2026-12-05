@@ -192,9 +192,7 @@ object Planner {
         when (c.action) {
             "plan" -> {
                 val start = if (YM.valid(c.start)) maxOf(c.start, now) else now
-                val months = c.months.coerceIn(1, 24)
-                if (months > 1 && acc.isSmall(item.id, start)) acc.plan(item.id, acc.firstFit(item.id, start), 1)
-                else acc.plan(item.id, start, months)
+                acc.planWithRule(item.id, start, c.months)
             }
             "clear" -> acc.unplan(item.id)
             else -> acc

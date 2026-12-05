@@ -239,6 +239,12 @@ fun AppData.firstFit(itemId: Long, from: Int, horizon: Int = 24): Int {
     return from
 }
 
+/** 按规则安排：小额（不超过开始月份单月预算）一律不分期，整件放到第一个放得下的月份 */
+fun AppData.planWithRule(itemId: Long, start: Int, months: Int): AppData {
+    val n = months.coerceIn(1, 24)
+    return if (n > 1 && isSmall(itemId, start)) plan(itemId, firstFit(itemId, start), 1) else plan(itemId, start, n)
+}
+
 /** 修改优先级；改成随缘时撤掉未完成的计划 */
 fun AppData.setPriority(itemId: Long, p: Int): AppData {
     val it = item(itemId) ?: return this

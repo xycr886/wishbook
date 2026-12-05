@@ -22,6 +22,7 @@ import androidx.compose.ui.unit.dp
 import app.lavender.wishbook.ai.Ai
 import app.lavender.wishbook.ai.AiState
 import app.lavender.wishbook.ai.Busy
+import app.lavender.wishbook.ai.ChatAi
 import app.lavender.wishbook.ai.Proposal
 import app.lavender.wishbook.data.*
 
@@ -33,12 +34,13 @@ fun AiSettingsSection(ai: Ai, s: AiState) {
     val ctx = LocalContext.current
     val cs = MaterialTheme.colorScheme
     var modelMenu by remember { mutableStateOf(false) }
+    var editPersona by remember { mutableStateOf(false) }
 
     SectionHeader("AI 助手")
     Panel {
         if (!s.signedIn) {
             Text(
-                "登录 ChatGPT 后，AI 会按预算帮你安排每个月买什么、贵的东西分几个月攒。用的是你 ChatGPT 套餐（Plus / Pro）的额度，不额外收费。",
+                "登录 ChatGPT 后，AI 会按预算帮你安排每个月买什么、贵的东西分几个月攒，也可以在「问 AI」里和它聊心愿。用的是你 ChatGPT 套餐（Plus / Pro）的额度，不额外收费。",
                 style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant,
             )
             Spacer(Modifier.height(12.dp))
@@ -107,6 +109,8 @@ fun AiSettingsSection(ai: Ai, s: AiState) {
                     ) { Text(label) }
                 }
             }
+            Spacer(Modifier.height(4.dp))
+            SettingLine("对话人设", if (s.prefs.persona == null) "默认（Claude娘）" else "自定义") { editPersona = true }
             Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text("加心愿后自动安排", style = MaterialTheme.typography.bodyLarge)
@@ -117,6 +121,38 @@ fun AiSettingsSection(ai: Ai, s: AiState) {
             TextButton(onClick = { ai.logout() }) { Text("退出登录", color = cs.error) }
         }
     }
+    if (editPersona) PersonaDialog(
+        current = s.prefs.persona ?: ChatAi.DEFAULT_PERSONA,
+        onDismiss = { editPersona = false },
+        onReset = { ai.setPrefs { it.copy(persona = null) }; editPersona = false },
+    ) { text ->
+        val t = text.trim()
+        ai.setPrefs { it.copy(persona = if (t.isEmpty() || t == ChatAi.DEFAULT_PERSONA) null else t) }
+        editPersona = false
+    }
+}
+
+/** 「问 AI」里 AI 的说话方式 */
+@Composable
+private fun PersonaDialog(current: String, onDismiss: () -> Unit, onReset: () -> Unit, onSave: (String) -> Unit) {
+    var text by remember { mutableStateOf(current) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("对话人设") },
+        text = {
+            Column {
+                Text("「问 AI」里 AI 用这个人设和你说话。算钱和改清单的规矩是固定的，不受人设影响。", style = MaterialTheme.typography.bodySmall)
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(
+                    text, { text = it.take(3000) },
+                    minLines = 6, maxLines = 12, shape = MaterialTheme.shapes.medium, modifier = Modifier.fillMaxWidth(),
+                )
+                TextButton(onClick = onReset) { Text("恢复默认") }
+            }
+        },
+        confirmButton = { TextButton(onClick = { onSave(text) }) { Text("保存") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } },
+    )
 }
 
 @Composable

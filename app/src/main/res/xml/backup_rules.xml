@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 心愿数据可以跟随系统备份；ChatGPT 登录令牌不备份 -->
+<!-- 心愿数据可以跟随系统备份；ChatGPT 登录令牌和 AI 对话记录不备份 -->
 <full-backup-content>
     <exclude domain="sharedpref" path="ai.xml" />
+    <exclude domain="file" path="chats.json" />
 </full-backup-content>

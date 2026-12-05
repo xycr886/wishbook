@@ -10,6 +10,8 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performScrollToNode
 import app.lavender.wishbook.data.*
 import app.lavender.wishbook.ai.Ai
+import app.lavender.wishbook.ai.AiState
+import app.lavender.wishbook.ui.ChatScreen
 import app.lavender.wishbook.ai.PlanChange
 import app.lavender.wishbook.ai.Planner
 import app.lavender.wishbook.ai.Proposal
@@ -96,6 +98,29 @@ class ScreenshotTest {
         rule.onNodeWithText("编辑").performClick()
         rule.waitForIdle()
         captureScreenRoboImage("$out/7_usd_editor.png")
+    }
+
+    @Test fun chat() {
+        val d = store.state.value
+        val kb = d.items.first { it.name == "机械键盘" }.id
+        var (b, id) = ChatBook().newConversation("帮我看看哪些没必要买", 0)
+        b = b.addMessage(id, "user", "帮我看看清单里哪些没必要买", now = 0)
+        b = b.addMessage(id, "assistant", "键盘你之前说手上那把还能用……那就先放一放吧 (・_・;)\n另外江户切子我帮你记上了。", listOf(
+            ChatAction(0, "update", itemId = kb, priority = 2, reason = "手上的还能用，先放进随缘"),
+            ChatAction(0, "add", name = "江户切子", price = 20000.0, currency = "JPY", priority = 0, category = "生活",
+                startMonth = YM.now(), months = 1, reason = "给爸爸的礼物，这个月要"),
+        ), now = 0)
+        b = b.setAction(id, b.conv(id)!!.messages[1].actions[0].id) { it.copy(status = ChatAction.ACCEPTED) }
+        rule.setContent {
+            WishTheme {
+                androidx.compose.runtime.CompositionLocalProvider(LocalSettings provides d.settings) {
+                    ChatScreen(b, d, AiState(signedIn = true), { _, _ -> null }, { _, _, _ -> }, {}, {})
+                }
+            }
+        }
+        rule.onNodeWithText("帮我看看哪些没必要买").performClick()
+        rule.waitForIdle()
+        rule.onRoot().captureRoboImage("$out/9_chat.png")
     }
 
     @Test fun aiProposal() {

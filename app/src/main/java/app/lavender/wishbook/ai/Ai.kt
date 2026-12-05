@@ -2,6 +2,7 @@ package app.lavender.wishbook.ai
 
 import android.content.Context
 import app.lavender.wishbook.data.AppData
+import app.lavender.wishbook.data.ChatStore
 import app.lavender.wishbook.data.JsonFmt
 import app.lavender.wishbook.data.YM
 import kotlinx.coroutines.*
@@ -25,9 +26,11 @@ data class AiPrefs(
     val effort: String = "medium",
     /** 添加心愿后自动让 AI 重新安排 */
     val auto: Boolean = true,
+    /** 对话用的人设；null 表示用默认人设 */
+    val persona: String? = null,
 )
 
-enum class Busy { LOGIN, PLANNING }
+enum class Busy { LOGIN, PLANNING, CHAT }
 
 data class AiState(
     val signedIn: Boolean = false,
@@ -41,12 +44,16 @@ data class AiState(
     val checkOk: Boolean? = null,
     val proposal: Proposal? = null,
     val message: String? = null,
+    /** 正在等 AI 回复的对话 */
+    val chatConv: Long? = null,
 )
 
 /** AI 功能的状态中心：登录、模型列表、规划请求。 */
 class Ai private constructor(private val context: Context) {
     private val sp = context.getSharedPreferences("ai", Context.MODE_PRIVATE)
     private val auth = Auth(sp)
+    /** 对话记录 */
+    val chats = ChatStore.get(context)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var job: Job? = null
     @Volatile private var loginAttempt = 0
@@ -109,7 +116,7 @@ class Ai private constructor(private val context: Context) {
         auth.abortLogin()
         job?.cancel()
         LoginKeepAlive.stop(context)
-        _state.update { it.copy(busy = null, loginStatus = null) }
+        _state.update { it.copy(busy = null, loginStatus = null, chatConv = null) }
     }
 
     fun logout() {
@@ -216,12 +223,69 @@ class Ai private constructor(private val context: Context) {
 
     fun dismissProposal() = _state.update { it.copy(proposal = null) }
 
+    // ───────────── 对话 ─────────────
+
+    /**
+     * 发一条消息。convId 为 null 时新建对话。返回实际用的对话 id；没发出去返回 null。
+     * data 是发送时的最新数据，作为快照给 AI，不进对话历史。
+     */
+    fun chatSend(convId: Long?, text: String, data: AppData): Long? {
+        val s = _state.value
+        val msg = text.trim()
+        if (!s.signedIn || s.busy != null || msg.isEmpty()) return null
+        val model = s.prefs.model
+        if (model == null) {
+            loadModels(); say("还没拿到模型列表，稍等再试"); return null
+        }
+        val now = System.currentTimeMillis()
+        var cid = convId
+        chats.update { b ->
+            var book = b
+            if (cid == null || b.conv(cid!!) == null) {
+                val (nb, nid) = b.newConversation(msg, now); book = nb; cid = nid
+            }
+            book.addMessage(cid!!, "user", msg, now = now)
+        }
+        val id = cid!!
+        _state.update { it.copy(busy = Busy.CHAT, chatConv = id) }
+        job = scope.launch {
+            try {
+                var conv = chats.state.value.conv(id) ?: return@launch
+                // 历史太长时先把较早的部分压成摘要；压缩失败不影响这次回复
+                if (ChatAi.needsCompaction(conv)) {
+                    try {
+                        val summary = ChatAi.summaryText(respond(ChatAi.compactionBody(model, conv, data)))
+                        if (summary.isNotBlank()) chats.update { b -> b.update(id) { ChatAi.applyCompaction(it, summary) } }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Throwable) {
+                    }
+                    conv = chats.state.value.conv(id) ?: return@launch
+                }
+                val input = ChatAi.input(conv, data, s.prefs.persona ?: ChatAi.DEFAULT_PERSONA, YM.now())
+                val (reply, actions) = ChatAi.parse(respondWithFallback { drop -> ChatAi.requestBody(model, input, s.prefs.effort, drop) })
+                val shown = reply.ifBlank { "整理了下面这些修改，你看看要不要：" }
+                chats.update { it.addMessage(id, "assistant", shown, actions, System.currentTimeMillis()) }
+            } catch (e: Throwable) {
+                if (e is CancellationException) return@launch
+                chats.update { it.addMessage(id, "error", e.message ?: "出错了：${e.javaClass.simpleName}", now = System.currentTimeMillis()) }
+                if (e is AiError && e.needLogin) fail(e)
+            } finally {
+                _state.update { if (it.busy == Busy.CHAT) it.copy(busy = null, chatConv = null) else it }
+            }
+        }
+        return id
+    }
+
     /** 模型不支持某个可选参数时，去掉它再试（最多两次） */
-    private suspend fun respondWithFallback(model: String, ctx: String, effort: String): JsonObject {
+    private suspend fun respondWithFallback(model: String, ctx: String, effort: String): JsonObject =
+        respondWithFallback { drop -> Planner.requestBody(model, ctx, effort, drop) }
+
+    private suspend fun respondWithFallback(build: (Set<String>) -> JsonObject): JsonObject {
         val drop = mutableSetOf<String>()
         repeat(3) {
             try {
-                return respond(Planner.requestBody(model, ctx, effort, drop))
+                return respond(build(drop))
             } catch (e: AiError) {
                 val p = e.param?.substringBefore('.') ?: throw e
                 if (p !in setOf("reasoning", "tool_choice") || p in drop) throw e

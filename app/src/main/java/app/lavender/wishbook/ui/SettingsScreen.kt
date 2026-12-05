@@ -142,8 +142,10 @@ fun SettingsScreen(store: Store, data: AppData, toast: (String) -> Unit, aiSecti
             )
         }
 
+        // 版本号直接读安装包，不再手写，免得升级时忘了改
+        val version = remember { runCatching { ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName }.getOrNull() ?: "" }
         Text(
-            "心愿簿 1.2.3 · 共 ${data.items.size} 个心愿",
+            "心愿簿 $version · 共 ${data.items.size} 个心愿",
             style = MaterialTheme.typography.labelSmall, color = cs.outline,
             modifier = Modifier.fillMaxWidth().padding(vertical = 16.dp), textAlign = androidx.compose.ui.text.style.TextAlign.Center,
         )

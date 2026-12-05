@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Face
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Settings
@@ -13,6 +14,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import app.lavender.wishbook.ai.Ai
+import app.lavender.wishbook.ai.ChatAi
 import app.lavender.wishbook.ai.Planner
 import app.lavender.wishbook.data.*
 import kotlinx.coroutines.launch
@@ -32,6 +34,7 @@ private data class Tab(val label: String, val icon: androidx.compose.ui.graphics
 private val Tabs = listOf(
     Tab("本月", Icons.Rounded.Home),
     Tab("心愿", Icons.Rounded.Favorite),
+    Tab("问 AI", Icons.Rounded.Face),
     Tab("设置", Icons.Rounded.Settings),
 )
 
@@ -39,6 +42,7 @@ private val Tabs = listOf(
 fun WishApp(store: Store, ai: Ai) {
     val data by store.state.collectAsState()
     val aiState by ai.state.collectAsState()
+    val chats by ai.chats.state.collectAsState()
     var askAi by remember { mutableStateOf(false) }
     var tab by rememberSaveable { mutableIntStateOf(0) }
     var month by rememberSaveable { mutableIntStateOf(YM.now()) }
@@ -75,7 +79,7 @@ fun WishApp(store: Store, ai: Ai) {
             }
         },
         floatingActionButton = {
-            if (tab != 2) {
+            if (tab < 2) {
                 FloatingActionButton(
                     onClick = { if (tab == 0) open(Modal.Pick(month)) else open(Modal.Edit(null)) },
                     containerColor = MaterialTheme.colorScheme.primary,
@@ -93,6 +97,28 @@ fun WishApp(store: Store, ai: Ai) {
                     aiCard = { AiCard(aiState, onStart = { askAi = true }, onCancel = { ai.cancel() }) },
                 )
                 1 -> ListScreen(data, open)
+                2 -> ChatScreen(
+                    chats, data, aiState,
+                    onSend = { conv, text -> ai.chatSend(conv, text, store.state.value) },
+                    onDecide = { conv, action, yes ->
+                        if (!yes) ai.chats.update { it.setAction(conv, action.id) { a -> a.copy(status = ChatAction.REJECTED) } }
+                        else {
+                            val prev = store.state.value
+                            try {
+                                store.replaceAll(ChatAi.apply(prev, action, YM.now()))
+                                ai.chats.update { it.setAction(conv, action.id) { a -> a.copy(status = ChatAction.ACCEPTED, error = null) } }
+                                undoToast("已改好") {
+                                    store.replaceAll(prev)
+                                    ai.chats.update { it.setAction(conv, action.id) { a -> a.copy(status = ChatAction.PENDING) } }
+                                }
+                            } catch (e: IllegalArgumentException) {
+                                ai.chats.update { it.setAction(conv, action.id) { a -> a.copy(status = ChatAction.FAILED, error = e.message) } }
+                            }
+                        }
+                    },
+                    onDelete = { id -> ai.chats.update { it.delete(id) } },
+                    onCancel = { ai.cancel() },
+                )
                 else -> SettingsScreen(store, data, toast) { AiSettingsSection(ai, aiState) }
             }
         }

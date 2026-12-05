@@ -1,6 +1,8 @@
 package app.lavender.wishbook.ui
 
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
@@ -58,6 +60,8 @@ fun WishApp(store: Store, ai: Ai) {
         }
     }
 
+    // 每个月第一次打开时自动生成本月点评（登录好、拿到模型之后）
+    LaunchedEffect(aiState.signedIn, aiState.prefs.model) { ai.autoComment(store.state.value, YM.now()) }
     LaunchedEffect(aiState.message) {
         aiState.message?.let { toast(it); ai.consumeMessage() }
     }
@@ -94,12 +98,28 @@ fun WishApp(store: Store, ai: Ai) {
                 0 -> HomeScreen(
                     data, month, onMonth = { month = it }, open = open,
                     onToggleSaved = { id -> store.update { it.toggleSaved(id) }; toast("这期已存入 ✓") },
-                    aiCard = { AiCard(aiState, onStart = { askAi = true }, onCancel = { ai.cancel() }) },
+                    aiCard = {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            CommentCard(aiState, month) { ai.comment(store.state.value, month) }
+                            if (month == YM.now()) data.staleMaybe()?.let { stale ->
+                                MaybeReminder(
+                                    stale, stale.maybeDays(System.currentTimeMillis()) ?: 0,
+                                    onKeep = { store.update { it.keepMaybe(stale.id) }; toast("好，过一阵再问你") },
+                                    onDrop = {
+                                        val prev = store.state.value
+                                        store.update { it.deleteItem(stale.id) }
+                                        undoToast("已删掉「${stale.name}」") { store.replaceAll(prev) }
+                                    },
+                                )
+                            }
+                            AiCard(aiState, onStart = { askAi = true }, onCancel = { ai.cancel() })
+                        }
+                    },
                 )
                 1 -> ListScreen(data, open)
                 2 -> ChatScreen(
                     chats, data, aiState,
-                    onSend = { conv, text -> ai.chatSend(conv, text, store.state.value) },
+                    onSend = { conv, text, img -> ai.chatSend(conv, text, store.state.value, img) },
                     onDecide = { conv, action, yes ->
                         if (!yes) ai.chats.update { it.setAction(conv, action.id) { a -> a.copy(status = ChatAction.REJECTED) } }
                         else {
@@ -116,8 +136,9 @@ fun WishApp(store: Store, ai: Ai) {
                             }
                         }
                     },
-                    onDelete = { id -> ai.chats.update { it.delete(id) } },
+                    onDelete = { id -> ai.deleteChat(id) },
                     onCancel = { ai.cancel() },
+                    imageFile = { ai.imageFile(it) },
                 )
                 else -> SettingsScreen(store, data, toast) { AiSettingsSection(ai, aiState) }
             }

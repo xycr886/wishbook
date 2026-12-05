@@ -45,6 +45,8 @@ data class Item(
     val boughtMonth: Int? = null,
     val createdAt: Long = 0,
     val currency: Currency = Currency.JPY,
+    /** 放进随缘（或上次确认「还想要」）的时间；为空时按 createdAt 算 */
+    val maybeSince: Long? = null,
 )
 
 /**
@@ -93,7 +95,7 @@ data class AppData(
     val budgets: List<MonthBudget> = emptyList(),
     val allocations: List<Allocation> = emptyList(),
 ) {
-    companion object { const val SCHEMA_VERSION = 3 }
+    companion object { const val SCHEMA_VERSION = 4 }
 }
 
 /** 优先级：随缘的心愿只放在清单里，不进每月计划 */
@@ -185,11 +187,18 @@ fun AppData.remainingToPlan(itemId: Long): Long {
 
 fun AppData.upsertItem(draft: Item): Pair<AppData, Long> {
     if (draft.id == 0L) {
-        val new = draft.copy(id = nextId, createdAt = System.currentTimeMillis())
+        val now = System.currentTimeMillis()
+        val new = draft.copy(id = nextId, createdAt = now, maybeSince = if (draft.isMaybe) now else null)
         return copy(nextId = nextId + 1, items = items + new) to new.id
     }
     val old = item(draft.id) ?: return this to draft.id
-    var d = copy(items = items.map { if (it.id == draft.id) draft else it })
+    val since = when {
+        !draft.isMaybe -> null
+        !old.isMaybe -> System.currentTimeMillis()
+        else -> old.maybeSince
+    }
+    val saved = draft.copy(maybeSince = since)
+    var d = copy(items = items.map { if (it.id == draft.id) saved else it })
     // 改成随缘：未完成的计划撤掉，已存入的保留
     if (draft.isMaybe && !old.isMaybe) return d.unplan(draft.id) to draft.id
     // 改了价格：差额由最后一笔未确认的分配承担
@@ -250,6 +259,27 @@ fun AppData.setPriority(itemId: Long, p: Int): AppData {
     val it = item(itemId) ?: return this
     return upsertItem(it.copy(priority = p.coerceIn(Priority.HIGH, Priority.MAYBE))).first
 }
+
+// ───────────────────────── 随缘提醒 ─────────────────────────
+
+/** 随缘里放了这么多天还没动，就问一句还要不要 */
+const val MAYBE_REMIND_DAYS = 90L
+
+/** 在随缘里放了多少天；不知道从什么时候开始的返回 null */
+fun Item.maybeDays(nowMs: Long): Long? {
+    val since = maybeSince ?: createdAt.takeIf { it > 0 } ?: return null
+    return (nowMs - since) / 86_400_000L
+}
+
+/** 放得最久、该提醒的那件随缘心愿 */
+fun AppData.staleMaybe(nowMs: Long = System.currentTimeMillis()): Item? = items
+    .filter { it.status == Status.WANT && it.isMaybe }
+    .mapNotNull { i -> i.maybeDays(nowMs)?.takeIf { it >= MAYBE_REMIND_DAYS }?.let { i to it } }
+    .maxByOrNull { it.second }?.first
+
+/** 回答「还想要」：重新开始计时 */
+fun AppData.keepMaybe(itemId: Long, nowMs: Long = System.currentTimeMillis()) =
+    copy(items = items.map { if (it.id == itemId) it.copy(maybeSince = nowMs) else it })
 
 fun AppData.unplan(itemId: Long, month: Int? = null) = copy(
     allocations = allocations.filterNot { it.itemId == itemId && !it.done && (month == null || it.month == month) }

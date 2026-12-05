@@ -77,20 +77,24 @@ fun HomeScreen(
         if (rows.isEmpty()) item { EmptyHint("这个月还没有安排", "点右下角的 + 从心愿里挑一件吧") }
 
         if (planned.isNotEmpty()) {
-            item { SectionHeader("计划中", money(stats.planned)) }
+            item(key = "h_planned") { Box(Modifier.animateItem()) { SectionHeader("计划中", money(stats.planned)) } }
             items(planned, key = { it.alloc.id }) { r ->
-                PlannedCard(
-                    r,
-                    onClick = { open(Modal.Actions(r.item.id, month)) },
-                    onAction = { if (r.isFinal) open(Modal.Buy(r.item.id, month)) else onToggleSaved(r.alloc.id) },
-                    category = data.category(r.item.categoryId),
-                )
+                Box(Modifier.animateItem()) {
+                    PlannedCard(
+                        r,
+                        onClick = { open(Modal.Actions(r.item.id, month)) },
+                        onAction = { if (r.isFinal) open(Modal.Buy(r.item.id, month)) else onToggleSaved(r.alloc.id) },
+                        category = data.category(r.item.categoryId),
+                    )
+                }
             }
         }
         if (done.isNotEmpty()) {
-            item { SectionHeader("已完成", money(stats.spent)) }
+            item(key = "h_done") { Box(Modifier.animateItem()) { SectionHeader("已完成", money(stats.spent)) } }
             items(done, key = { it.alloc.id }) { r ->
-                DoneCard(r, data.category(r.item.categoryId)) { open(Modal.Actions(r.item.id, month)) }
+                Box(Modifier.animateItem()) {
+                    DoneCard(r, data.category(r.item.categoryId)) { open(Modal.Actions(r.item.id, month)) }
+                }
             }
         }
     }

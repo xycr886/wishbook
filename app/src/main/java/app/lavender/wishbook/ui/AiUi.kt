@@ -9,6 +9,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -284,6 +285,57 @@ fun AiProposalSheet(p: Proposal, onDismiss: () -> Unit, onApply: () -> Unit) {
                 Text("全部应用")
             }
             TextButton(onClick = onDismiss, modifier = Modifier.fillMaxWidth()) { Text("先不用") }
+        }
+    }
+}
+
+/** 本月页上的 AI 点评：有就显示，没有时给个按钮；右上角可以重新生成 */
+@Composable
+fun CommentCard(s: AiState, month: Int, onRefresh: () -> Unit) {
+    if (!s.signedIn) return
+    val cs = MaterialTheme.colorScheme
+    val c = s.comments[month]
+    val generating = s.commenting == month
+    val text = if (generating) s.commentStream.orEmpty() else c?.text
+    if (text == null && !generating) {
+        TextButton(onClick = onRefresh, enabled = s.commenting == null, modifier = Modifier.fillMaxWidth()) {
+            Text("让 AI 点评一下这个月")
+        }
+        return
+    }
+    Panel(color = cs.tertiaryContainer.copy(alpha = 0.55f)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("AI 点评", style = MaterialTheme.typography.labelLarge, color = cs.onTertiaryContainer, modifier = Modifier.weight(1f))
+            if (generating) {
+                CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+            } else {
+                IconButton(onClick = onRefresh, enabled = s.commenting == null, modifier = Modifier.size(32.dp)) {
+                    Icon(Icons.Rounded.Refresh, contentDescription = "重新点评", modifier = Modifier.size(18.dp), tint = cs.onTertiaryContainer)
+                }
+            }
+        }
+        Text(
+            text.orEmpty().ifEmpty { "正在看这个月的账…" },
+            style = MaterialTheme.typography.bodyMedium,
+            color = if (text.isNullOrEmpty()) cs.outline else cs.onSurface,
+        )
+    }
+}
+
+/** 随缘里放太久的心愿：问一句还要不要 */
+@Composable
+fun MaybeReminder(item: Item, days: Long, onKeep: () -> Unit, onDrop: () -> Unit) {
+    val cs = MaterialTheme.colorScheme
+    Panel(color = cs.secondaryContainer.copy(alpha = 0.6f)) {
+        Text("随缘提醒", style = MaterialTheme.typography.labelLarge, color = cs.onSecondaryContainer)
+        Spacer(Modifier.height(4.dp))
+        Text(
+            "「${item.name}」在随缘里放了 ${if (days >= 60) "${days / 30} 个月" else "$days 天"}了，还想要吗？",
+            style = MaterialTheme.typography.bodyMedium,
+        )
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+            TextButton(onClick = onDrop) { Text("不要了", color = cs.error) }
+            TextButton(onClick = onKeep) { Text("还想要") }
         }
     }
 }

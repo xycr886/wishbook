@@ -40,6 +40,7 @@ object ChatAi {
         - 不需要改数据时就正常聊天，不要调用工具
         - 金额用正常写法的数字（2480 日元就写 2480，19.99 美元就写 19.99），不是最小单位
         - 历史里「[提议] …（已同意/已拒绝）」是之前提议的结果，用户已经处理过了，不要重复提议
+        - 用户可能发来商品照片、价签或网购截图：认出商品名、价格和货币（日本的店一般是日元，价签上有税込/税抜时用含税价），问清或推测用途后提议新增；看不清的地方直接说，不要瞎猜
     """.trimIndent()
 
     private fun nullable(type: String) = buildJsonArray { add(type); add("null") }
@@ -151,21 +152,31 @@ object ChatAi {
         return "[提议] ${describe(a, d)}（$status）"
     }
 
-    /** 发给 AI 的完整 input */
-    fun input(conv: Conversation, d: AppData, persona: String, now: Int): JsonArray = buildJsonArray {
+    /**
+     * 发给 AI 的完整 input。图片只随最后一条用户消息发送（imageUrl 把文件名变成 data URL），
+     * 更早的图片只留一句「附了一张图片」，免得每轮都重复发图。
+     */
+    fun input(conv: Conversation, d: AppData, persona: String, now: Int, imageUrl: (String) -> String? = { null }): JsonArray = buildJsonArray {
         addJsonObject { put("role", "developer"); put("content", persona.ifBlank { DEFAULT_PERSONA } + "\n\n" + RULES) }
         addJsonObject { put("role", "developer"); put("content", "wishbook_data（最新数据快照）：\n" + snapshot(d, now)) }
         if (conv.summary.isNotBlank()) addJsonObject { put("role", "developer"); put("content", "之前对话的摘要：\n" + conv.summary) }
-        conv.messages.filter { !it.summarized && it.role != "error" }.forEach { m ->
+        val live = conv.messages.filter { !it.summarized && it.role != "error" }
+        val lastUser = live.lastOrNull { it.role == "user" }?.id
+        live.forEach { m ->
             addJsonObject {
                 put("role", if (m.role == "user") "user" else "assistant")
-                put("content", messageText(m, d))
+                val url = if (m.id == lastUser) m.image?.let(imageUrl) else null
+                if (url != null) putJsonArray("content") {
+                    addJsonObject { put("type", "input_text"); put("text", messageText(m, d)) }
+                    addJsonObject { put("type", "input_image"); put("image_url", url) }
+                } else put("content", messageText(m, d))
             }
         }
     }
 
     private fun messageText(m: ChatMessage, d: AppData) =
-        (listOf(m.text) + m.actions.map { actionLine(it, d) }).filter { it.isNotBlank() }.joinToString("\n")
+        (listOf(m.text) + (if (m.image != null) listOf("（附了一张图片）") else emptyList()) + m.actions.map { actionLine(it, d) })
+            .filter { it.isNotBlank() }.joinToString("\n")
 
     fun requestBody(model: String, input: JsonArray, effort: String?, drop: Set<String> = emptySet()): JsonObject = buildJsonObject {
         put("model", model)
@@ -236,6 +247,32 @@ object ChatAi {
             }
         }
     }
+
+    /** 本月点评：用对话人设的口吻，根据数据说几句。不带工具，只要一段话。 */
+    fun commentBody(model: String, d: AppData, persona: String, now: Int, month: Int): JsonObject = buildJsonObject {
+        put("model", model)
+        put("store", false)
+        put("stream", true)
+        putJsonArray("input") {
+            addJsonObject {
+                put("role", "developer")
+                put("content", persona.trim() + "\n\n" + COMMENT_RULES)
+            }
+            addJsonObject {
+                put("role", "user")
+                put("content", "当前数据（JSON）：\n${snapshot(d, now)}\n\n请点评 ${YM.label(month)}（$month）。")
+            }
+        }
+        putJsonObject("reasoning") { put("effort", "low") }
+    }
+
+    val COMMENT_RULES = """
+        现在请你给用户这个月的心愿与预算写一段简短点评，显示在 App 的「本月」页上。
+        - 2～4 句，总共不超过 120 字，用简体中文，不要标题、列表和 Markdown
+        - 根据数据说具体的：这个月预算还剩多少、计划买什么、有没有超支风险、随缘里有没有可以趁机买的小东西、下个月要注意什么
+        - 语气按你的人设来，可以吐槽可以鼓励，但金额要准确，不要编造数据里没有的东西
+        - 数据里 months 的 budget 是可用预算，spent 已花，planned 已安排，left 是安排完还剩
+    """.trimIndent()
 
     fun summaryText(response: JsonObject): String =
         (response["output"] as? JsonArray).orEmpty().filterIsInstance<JsonObject>()

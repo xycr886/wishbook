@@ -19,7 +19,10 @@ private val SortLabels = listOf("特别想要优先", "按价格", "最新添加
 
 @Composable
 fun ListScreen(data: AppData, open: (Modal) -> Unit) {
-    var showBought by rememberSaveable { mutableStateOf(false) }
+    // 0 想要 / 1 已买 / 2 统计
+    var seg by rememberSaveable { mutableIntStateOf(0) }
+    val showBought = seg == 1
+    var year by rememberSaveable { mutableIntStateOf(YM.now() / 100) }
     var catId by rememberSaveable { mutableStateOf<Long?>(null) }
     var sort by rememberSaveable { mutableIntStateOf(0) }
     var sortMenu by remember { mutableStateOf(false) }
@@ -47,9 +50,14 @@ fun ListScreen(data: AppData, open: (Modal) -> Unit) {
         }
         item {
             SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-                SegmentedButton(selected = !showBought, onClick = { showBought = false }, shape = SegmentedButtonDefaults.itemShape(0, 2)) { Text("想要") }
-                SegmentedButton(selected = showBought, onClick = { showBought = true }, shape = SegmentedButtonDefaults.itemShape(1, 2)) { Text("已买") }
+                listOf("想要", "已买", "统计").forEachIndexed { i, label ->
+                    SegmentedButton(selected = seg == i, onClick = { seg = i }, shape = SegmentedButtonDefaults.itemShape(i, 3)) { Text(label) }
+                }
             }
+        }
+        if (seg == 2) {
+            statsItems(data, year) { year = it }
+            return@LazyColumn
         }
         item {
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -93,7 +101,7 @@ fun ListScreen(data: AppData, open: (Modal) -> Unit) {
                 item(key = "h$m") {
                     SectionHeader(if (m == 0) "未知月份" else YM.label(m), money(list.sumOf { data.basePaid(it) }))
                 }
-                items(list, key = { it.id }) { BoughtCard(it, data.category(it.categoryId)) { open(Modal.Actions(it.id, null)) } }
+                items(list, key = { it.id }) { Box(Modifier.animateItem()) { BoughtCard(it, data.category(it.categoryId)) { open(Modal.Actions(it.id, null)) } } }
             }
         } else {
             val g = wantGroups(data, filtered)
@@ -106,11 +114,11 @@ fun ListScreen(data: AppData, open: (Modal) -> Unit) {
                         trailingColor = if (over < 0) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-                items(rows, key = { "a${it.alloc.id}" }) { r -> MonthWishCard(data, r) { open(Modal.Actions(r.item.id, m)) } }
+                items(rows, key = { "a${it.alloc.id}" }) { r -> Box(Modifier.animateItem()) { MonthWishCard(data, r) { open(Modal.Actions(r.item.id, m)) } } }
             }
             if (g.unplanned.isNotEmpty()) {
                 item(key = "unplanned") { SectionHeader("未安排", "${g.unplanned.size} 件 · ${money(g.unplanned.sumOf { data.basePrice(it) })}") }
-                items(g.unplanned, key = { it.id }) { WishCard(data, it) { open(Modal.Actions(it.id, null)) } }
+                items(g.unplanned, key = { it.id }) { Box(Modifier.animateItem()) { WishCard(data, it) { open(Modal.Actions(it.id, null)) } } }
             }
             if (g.maybe.isNotEmpty()) {
                 item(key = "maybe") {
@@ -120,7 +128,7 @@ fun ListScreen(data: AppData, open: (Modal) -> Unit) {
                         onClick = { showMaybe = !showMaybe },
                     )
                 }
-                if (showMaybe) items(g.maybe, key = { it.id }) { WishCard(data, it) { open(Modal.Actions(it.id, null)) } }
+                if (showMaybe) items(g.maybe, key = { it.id }) { Box(Modifier.animateItem()) { WishCard(data, it) { open(Modal.Actions(it.id, null)) } } }
             }
         }
     }

@@ -53,6 +53,8 @@ data class ChatMessage(
     /** 已经压进摘要，不再原样发给 AI（界面上照常显示） */
     val summarized: Boolean = false,
     val at: Long = 0,
+    /** 附带的图片，存在 files/chat_images/ 下的文件名 */
+    val image: String? = null,
 )
 
 @Serializable
@@ -84,9 +86,9 @@ data class ChatBook(
     fun update(id: Long, f: (Conversation) -> Conversation) =
         copy(conversations = conversations.map { if (it.id == id) f(it) else it })
 
-    fun addMessage(convId: Long, role: String, text: String, actions: List<ChatAction> = emptyList(), now: Long): ChatBook {
+    fun addMessage(convId: Long, role: String, text: String, actions: List<ChatAction> = emptyList(), now: Long, image: String? = null): ChatBook {
         var next = nextId
-        val msg = ChatMessage(next++, role, text, actions.map { it.copy(id = next++) }, at = now)
+        val msg = ChatMessage(next++, role, text, actions.map { it.copy(id = next++) }, at = now, image = image)
         return copy(nextId = next).update(convId) { it.copy(messages = it.messages + msg, updatedAt = now) }
     }
 
@@ -126,6 +128,7 @@ class ChatStore private constructor(context: Context) {
 
     companion object {
         const val FILE = "chats.json"
+        const val IMAGES = "chat_images"
         @Volatile private var inst: ChatStore? = null
         fun get(c: Context): ChatStore = inst ?: synchronized(this) {
             inst ?: ChatStore(c.applicationContext).also { inst = it }

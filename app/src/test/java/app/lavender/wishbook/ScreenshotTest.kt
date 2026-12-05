@@ -11,6 +11,11 @@ import androidx.compose.ui.test.performScrollToNode
 import app.lavender.wishbook.data.*
 import app.lavender.wishbook.ai.Ai
 import app.lavender.wishbook.ai.AiState
+import app.lavender.wishbook.ai.MonthComment
+import app.lavender.wishbook.ui.CommentCard
+import app.lavender.wishbook.ui.MaybeReminder
+import androidx.compose.foundation.layout.padding
+import androidx.compose.ui.unit.dp
 import app.lavender.wishbook.ui.ChatScreen
 import app.lavender.wishbook.ai.PlanChange
 import app.lavender.wishbook.ai.Planner
@@ -125,7 +130,7 @@ class ScreenshotTest {
         rule.setContent {
             WishTheme {
                 androidx.compose.runtime.CompositionLocalProvider(LocalSettings provides d.settings) {
-                    ChatScreen(b, d, AiState(signedIn = true), { _, _ -> null }, { _, _, _ -> }, {}, {})
+                    ChatScreen(b, d, AiState(signedIn = true), { _, _, _ -> null }, { _, _, _ -> }, {}, {})
                 }
             }
         }
@@ -153,6 +158,39 @@ class ScreenshotTest {
         }
         rule.waitForIdle()
         captureScreenRoboImage("$out/8_ai_proposal.png")
+    }
+
+    @Test fun stats() {
+        show()
+        rule.onNodeWithText("心愿").performClick()
+        rule.onNodeWithText("统计").performClick()
+        rule.waitForIdle()
+        rule.onRoot().captureRoboImage("$out/11_stats.png")
+    }
+
+    /** 随缘放了很久的提醒 + AI 点评卡片 */
+    @Test fun homeExtras() {
+        val now = System.currentTimeMillis()
+        store.replaceAll(store.state.value.let { d -> d.copy(items = d.items.map { if (it.isMaybe) it.copy(maybeSince = now - 130 * 86_400_000L) else it }) })
+        val d = store.state.value
+        val m = YM.now()
+        val s = AiState(signedIn = true, comments = mapOf(m to MonthComment(m, "这个月大衣和台灯一起排进来，剩得不多了哦。相机还差两期，别看到打折就手滑——随缘里那瓶香水，其实可以等下个月再说。", 0)))
+        rule.setContent {
+            WishTheme {
+                androidx.compose.runtime.CompositionLocalProvider(LocalSettings provides d.settings) {
+                    androidx.compose.foundation.layout.Column(
+                        androidx.compose.ui.Modifier.padding(16.dp),
+                        verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(10.dp),
+                    ) {
+                        CommentCard(s, m) {}
+                        d.staleMaybe()?.let { MaybeReminder(it, it.maybeDays(now) ?: 0, {}, {}) }
+                        CommentCard(AiState(signedIn = true, commenting = m, commentStream = "这个月大衣和台灯"), m) {}
+                    }
+                }
+            }
+        }
+        rule.waitForIdle()
+        rule.onRoot().captureRoboImage("$out/12_home_extras.png")
     }
 
     @Test @Config(qualifiers = "w393dp-h851dp-night-xxhdpi")

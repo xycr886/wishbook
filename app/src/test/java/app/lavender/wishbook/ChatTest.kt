@@ -47,6 +47,33 @@ class ChatTest {
         assertEquals(listOf("新消息"), texts.drop(3))
     }
 
+    @Test fun lastImageGoesAsInputImage() {
+        val (d, _) = data()
+        var (b, id) = ChatBook().newConversation("x", 1)
+        b = b.addMessage(id, "user", "旧图", now = 1, image = "old.jpg").addMessage(id, "assistant", "好", now = 2)
+            .addMessage(id, "user", "这个想要", now = 3, image = "new.jpg")
+        val input = ChatAi.input(b.conv(id)!!, d, "人设", 202612) { "data:image/jpeg;base64,$it" }
+        val last = input.last().jsonObject["content"]!!.jsonArray
+        assertEquals("input_text", last[0].jsonObject["type"]!!.jsonPrimitive.content)
+        assertEquals("input_image", last[1].jsonObject["type"]!!.jsonPrimitive.content)
+        assertEquals("data:image/jpeg;base64,new.jpg", last[1].jsonObject["image_url"]!!.jsonPrimitive.content)
+        // 之前的图片不重复发，只在文字里注明
+        val earlier = input.dropLast(1).map { it.jsonObject["content"]!! }
+        assertTrue(earlier.all { it is JsonPrimitive })
+        assertTrue(earlier.any { it.jsonPrimitive.content.contains("旧图") && it.jsonPrimitive.content.contains("图片") })
+    }
+
+    @Test fun commentBodyHasPersonaRulesAndMonth() {
+        val (d, _) = data()
+        val body = ChatAi.commentBody("m", d, "我是人设", 202612, 202612)
+        val input = body["input"]!!.jsonArray.map { it.jsonObject["content"]!!.jsonPrimitive.content }
+        assertTrue(input[0].startsWith("我是人设"))
+        assertTrue(input[0].contains("120 字"))
+        assertTrue(input[1].contains("长条副屏") && input[1].contains("2026年12月"))
+        assertNull(body["tools"])
+        assertEquals(true, body["stream"]!!.jsonPrimitive.boolean)
+    }
+
     @Test fun snapshotUsesNormalAmounts() {
         val d = AppData(settings = Settings(currency = Currency.CNY, defaultBudget = 300000))
             .upsertItem(Item(0, "Kindle", 15999, currency = Currency.USD)).first

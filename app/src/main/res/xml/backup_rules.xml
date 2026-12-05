@@ -3,4 +3,5 @@
 <full-backup-content>
     <exclude domain="sharedpref" path="ai.xml" />
     <exclude domain="file" path="chats.json" />
+    <exclude domain="file" path="chat_images/" />
 </full-backup-content>

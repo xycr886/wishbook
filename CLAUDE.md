@@ -16,4 +16,4 @@
 - 尽量不加新依赖；这个项目刻意保持轻量，加功能前先想想能不能不加
 - 改了数据格式要升 `AppData.SCHEMA_VERSION`，并保证旧备份能导入
 - `keystore/`、`keystore.properties`、`local.properties` 不能提交
-- 发新版：包名不变、用原签名、`versionCode` 递增（诊断版用过 4，1.2.1 是 5，1.2.2 是 6，1.2.3 是 7，1.3.0 是 8，1.4.0 是 9，1.4.1 是 10），详见 `.claude/skills/android-dev`
+- 发新版：包名不变、用原签名、`versionCode` 递增（诊断版用过 4，1.2.1 是 5，1.2.2 是 6，1.2.3 是 7，1.3.0 是 8，1.4.0 是 9，1.4.1 是 10，1.5.0 是 11），详见 `.claude/skills/android-dev`

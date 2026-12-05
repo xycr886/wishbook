@@ -31,6 +31,10 @@ class PlannerTest {
         val (d, ids) = sample()
         val ctx = Json.parseToJsonElement(Planner.context(d.plan(ids[0], 202612, 4), 202612, "相机三月前", ids[2])).jsonObject
         assertEquals(12, ctx["months"]!!.jsonArray.size)
+        // 每月给出已安排和剩余，AI 才看得出哪个月还有空
+        val first = ctx["months"]!!.jsonArray[0].jsonObject
+        assertEquals(30000L, first["planned"]!!.jsonPrimitive.long)
+        assertEquals(first["budget"]!!.jsonPrimitive.long - 30000L, first["left"]!!.jsonPrimitive.long)
         val wishes = ctx["wishes"]!!.jsonArray
         assertEquals(3, wishes.size)
         assertEquals(4, wishes[0].jsonObject["current_plan"]!!.jsonArray.size)

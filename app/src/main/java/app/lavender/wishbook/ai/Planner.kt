@@ -32,13 +32,15 @@ object Planner {
         你是「心愿簿」App 里的购物预算规划助手。用户会给你每个月的预算、已经花掉的钱，以及想买的心愿清单。
         你要为清单里的每一件心愿决定：安排在哪个月买、分几个月攒，还是暂不安排。怎么排由你判断，下面是目标和参考，不是死规定。
 
-        目标：让用户每个月都不超支，又能尽早买到更想要的东西。
+        目标：让用户每个月都不超支，又能尽早买到想要的东西。
         - 「特别想要」一般排在「普通」前面；同一档里兼顾先来后到、价格和备注里写的用途或时间要求。
-        - 每月新安排的合计最好不超过该月「budget − already_spent」。carry_over 为 true 时，前面月份没用完的钱会结转到后面，超支也会从后面扣。
-        - 便宜的东西这个月放不下，就整件推到下个月或更晚，不必着急。推迟是很正常的选择。
+        - months 里每个月给了 budget（预算）、already_spent（已花）、planned（现有安排占用的钱）、left（按现有安排还剩多少）。你重排某件心愿时，它原来占的钱会先释放出来。
+        - 每月安排的合计最好不超过该月「budget − already_spent」。carry_over 为 true 时，前面月份没用完的钱会结转到后面，超支也会从后面扣。
+        - **尽早**：逐件检查现有安排，前面的月份（从 today_month 起）放得下的，就往前挪到最早放得下的月份。只有放不下、用户要求或备注写了时间时才往后放。
+        - 便宜的东西这个月放不下，就整件推到下一个放得下的月份。
         - 分期只用于单月预算装不下的大件，期数够用就好。
         - saved 是已经存入的部分，你安排的是 price − saved。不要安排到 today_month 之前。
-        - 现有安排已经合理的就 "keep"，不要为了改而改；钱实在不够的可以 "clear" 并说明原因。
+        - 现有安排已经是最早可行的就 "keep"；能提前的要用 "plan" 改到更早的 start_month。钱实在不够的可以 "clear" 并说明原因。
         - 有 user_request 时优先照它来。is_new 为 true 的是用户刚加进来的心愿。
         - maybe_later 里是用户标为「随缘」的东西，只供参考，不要安排它们，也不用为它们给 change。
 
@@ -107,6 +109,8 @@ object Planner {
                     put("month", m)
                     put("budget", st.budget)
                     put("already_spent", st.spent)
+                    put("planned", st.planned)
+                    put("left", st.afterPlan)
                     if (i == 0 && st.carry != 0L) put("carry_in", st.carry)
                 }
             }

@@ -178,8 +178,8 @@ private fun ModalHost(
             }
         }
         is Modal.Buy -> data.item(m.itemId)?.let { item ->
-            PurchaseDialog(item, m.month, close) { month, price ->
-                store.update { it.purchase(item.id, month, price) }
+            PurchaseDialog(item, m.month, close) { month, price, cur ->
+                store.update { it.purchase(item.id, month, price, cur) }
                 close()
                 toast("买到啦，已记入${YM.label(month)}")
             }

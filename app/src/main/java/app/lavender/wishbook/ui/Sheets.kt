@@ -250,26 +250,44 @@ fun PlanSheet(data: AppData, item: Item, initialStart: Int, onDismiss: () -> Uni
 // ───────────────────────── 确认购买 ─────────────────────────
 
 @Composable
-fun PurchaseDialog(item: Item, initialMonth: Int, onDismiss: () -> Unit, onConfirm: (Int, Long) -> Unit) {
+fun PurchaseDialog(item: Item, initialMonth: Int, onDismiss: () -> Unit, onConfirm: (Int, Long, Currency) -> Unit) {
     val settings = LocalSettings.current
+    // 实际付款可以用别的货币（比如登记的是人民币，在日本用日元买）
+    var cur by remember { mutableStateOf(item.currency) }
     var price by remember { mutableStateOf(moneyInput(item.price, item.currency)) }
     var month by remember { mutableIntStateOf(initialMonth) }
-    val p = parseMoney(price, item.currency)
+    val p = parseMoney(price, cur)
+    val listed = settings.convert(item.price, item.currency, cur)
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("买到啦") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(item.name, style = MaterialTheme.typography.titleMedium)
+                SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                    Currency.entries.forEachIndexed { i, c ->
+                        SegmentedButton(
+                            selected = cur == c,
+                            onClick = {
+                                if (c != cur) {
+                                    // 换货币时把登记价换算过去，方便直接改成实付
+                                    price = moneyInput(settings.convert(item.price, item.currency, c), c)
+                                    cur = c
+                                }
+                            },
+                            shape = SegmentedButtonDefaults.itemShape(i, Currency.entries.size),
+                        ) { Text(c.label) }
+                    }
+                }
                 MoneyField(
-                    price, { price = it }, "实际价格", item.currency,
-                    hint = if (item.currency != settings.currency && p != null)
-                        "≈ " + formatMoney(settings.convert(p, item.currency, settings.currency), settings.currency, settings.currency) else null,
+                    price, { price = it }, "实际价格", cur,
+                    hint = if (cur != settings.currency && p != null)
+                        "≈ " + formatMoney(settings.convert(p, cur, settings.currency), settings.currency, settings.currency) else null,
                 )
-                if (p != null && p != item.price) {
-                    val d = p - item.price
+                if (p != null && p != listed) {
+                    val d = p - listed
                     Text(
-                        if (d < 0) "比登记的便宜了 ${money(-d, item.currency)}" else "比登记的贵了 ${money(d, item.currency)}",
+                        if (d < 0) "比登记的便宜了 ${money(-d, cur)}" else "比登记的贵了 ${money(d, cur)}",
                         style = MaterialTheme.typography.bodySmall,
                         color = if (d < 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
                     )
@@ -277,7 +295,7 @@ fun PurchaseDialog(item: Item, initialMonth: Int, onDismiss: () -> Unit, onConfi
                 Stepper("记在", YM.short(month), { month = YM.plus(month, -1) }, { month = YM.plus(month, 1) })
             }
         },
-        confirmButton = { TextButton(onClick = { onConfirm(month, p!!) }, enabled = p != null) { Text("确认购买") } },
+        confirmButton = { TextButton(onClick = { onConfirm(month, p!!, cur) }, enabled = p != null) { Text("确认购买") } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } },
     )
 }

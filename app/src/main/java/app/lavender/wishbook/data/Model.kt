@@ -261,10 +261,16 @@ fun AppData.toggleSaved(allocId: Long) =
 /**
  * 确认购买：之前已存入的各期保留；其余未确认的计划删除；
  * 在购买月记一笔「实付 − 已存入」，于是改价的差额自然落在购买当月。
- * price 以物品自己的货币计。
+ * price 以 paidIn 货币计（不传就是物品自己的货币）。用别的货币付的，
+ * 物品改成那个货币，登记价按汇率换算过去，方便对比便宜了还是贵了。
  */
-fun AppData.purchase(itemId: Long, month: Int, price: Long): AppData {
-    val cur = item(itemId)?.currency ?: settings.currency
+fun AppData.purchase(itemId: Long, month: Int, price: Long, paidIn: Currency? = null): AppData {
+    val old = item(itemId) ?: return this
+    if (paidIn != null && paidIn != old.currency) {
+        val moved = old.copy(currency = paidIn, price = settings.convert(old.price, old.currency, paidIn))
+        return copy(items = items.map { if (it.id == itemId) moved else it }).purchase(itemId, month, price)
+    }
+    val cur = old.currency
     val saved = allocations.filter { it.itemId == itemId && it.done && it.month != month }
     val rest = allocations.filterNot { it.itemId == itemId }
     val final = Allocation(nextId, itemId, month, toBase(price, cur) - saved.sumOf { it.amount }, done = true)

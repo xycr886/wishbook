@@ -120,4 +120,16 @@ class LogicTest {
         assertEquals(listOf(lamp), g.unplanned.map { it.id })
         assertEquals(listOf(bjd), g.maybe.map { it.id })
     }
+
+    @Test fun purchaseInAnotherCurrency() {
+        // 记账用人民币，登记价 600 元，在日本用日元付了 12000
+        var d = AppData(settings = Settings(currency = Currency.CNY, defaultBudget = 300000, jpyPerCny = 20.0))
+        val r = d.upsertItem(Item(0, "BJD", 60000, currency = Currency.CNY)); d = r.first
+        d = d.purchase(r.second, 202612, 12000, Currency.JPY)
+        val item = d.item(r.second)!!
+        assertEquals(Currency.JPY, item.currency)
+        assertEquals(12000L, item.price)        // 600 元 × 20 = 12000 日元
+        assertEquals(12000L, item.paidPrice)
+        assertEquals(60000L, d.stats(202612).spent)   // 记账货币里仍是 600 元
+    }
 }

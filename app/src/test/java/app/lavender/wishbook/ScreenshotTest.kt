@@ -84,6 +84,17 @@ class ScreenshotTest {
         captureScreenRoboImage("$out/4_plan.png")
     }
 
+    @Test fun buy() {
+        show(); rule.onNodeWithText("心愿").performClick()
+        clickInList("机械键盘")
+        // 弹窗里有持续的动画，Compose 等不到空闲：停掉自动推进时钟，手动走一秒再截图
+        rule.waitForIdle()
+        rule.mainClock.autoAdvance = false
+        rule.onNodeWithText("标记为已购买").performClick()
+        rule.mainClock.advanceTimeBy(1000)
+        captureScreenRoboImage("$out/10_buy.png")
+    }
+
     @Test fun editor() {
         show(); rule.onNodeWithText("心愿").performClick()
         clickInList("羊毛大衣")
